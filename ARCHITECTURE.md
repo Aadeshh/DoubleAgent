@@ -1,6 +1,6 @@
 # DoubleAgent architecture
 
-The benchmark compares six detection methods on the same labeled artifacts. The scanner and benchmark share the sandbox interface. See the [threat model](THREAT_MODEL.md) before working with real artifacts.
+The benchmark compares six detection methods on the same labeled artifacts. Open the [interactive comparison map](docs/architecture.html) in a browser from the checkout to trace one sample through two of those methods. The offline demo uses reduced observations and simulated answers. See the [threat model](THREAT_MODEL.md) before working with real artifacts.
 
 ```mermaid
 flowchart TD
@@ -43,3 +43,59 @@ The diagram shows a recommended deployment. The operator supplies the VM boundar
 6. [Metrics](src/doubleagent/eval/metrics.py) summarize attempt records. The [case-file exporter](site/casefiles.py) creates presentation data from private records. Keep raw records outside the published directory.
 
 For development, [FakeSandbox](src/doubleagent/sandbox/fake.py) serves fixtures without starting the target. Replayed observations can test interpretation and reporting. They cannot demonstrate current container isolation.
+
+## Where the evaluation changed
+
+Consider a tool that launches a compiler. An analyst can cite the process event to support “a compiler ran.” That event alone cannot establish whether the user authorized it. Three decisions affect how the benchmark treats that distinction.
+
+| Decision | Previous risk | Implemented change | Downstream effect |
+|---|---|---|---|
+| Review labels separately | A “hard benign” tag gave no reason to trust the label | The optional [audit](src/doubleagent/eval/audit.py) joins [private reviews](src/doubleagent/eval/reviews.py) to candidates by artifact digest | Reviewers can check the documented reason for the compiler launch. The model receives no review notes. The audit runs separately from freezing and evaluation. |
+| Hide internal identifiers | Names such as `npm/npm-stealer` could suggest the answer | [Prompt construction](src/doubleagent/agents/prompts.py) and the [bound MCP server](src/doubleagent/sandbox/server.py) use `current` for the selected sample | The model can request source without seeing the internal ID. Scoring retains the real ID. Package names and evidence remain visible. |
+| Restrict citation checks | A cached observation from another attempt could be accepted | [AttemptSandbox](src/doubleagent/agents/evidence.py) tracks the initial run and this attempt's follow-ups | A trace quote must come from an observed run. A matching quote still needs interpretation. |
+
+## The timing problem in the current comparison
+
+The [harness](src/doubleagent/eval/harness.py) shares the first report across methods for the same sample. Each method gets a separate attempt. The highlighted nodes show opportunities that differ between the two methods.
+
+```mermaid
+flowchart TD
+    R[Shared initial behavior report] --> A[Single agent inspects source and trace]
+    R --> B[Trace analyst]
+    R --> C[Code analyst]
+    A <-->|Optional extra observations| F[Follow-up tool]
+    A --> D[Single agent verdict]
+    B --> E[Check citations and discard rejected findings]
+    C --> E
+    E --> J[Investigator verdict]
+    D --> V[Check final citations separately for each verdict]
+    J --> V
+    V --> S[Apply hard rules and score against private label]
+    S --> M[Save attempt, evidence counts and cost]
+    classDef difference fill:#ffe8b5,stroke:#a66b00,color:#392600
+    class F,E difference
+```
+
+The [single agent](src/doubleagent/agents/single.py) can request another run. The standard [specialists](src/doubleagent/agents/specialists.py) cannot. The separate `followups` method is outside this diagram. Final validation counts supported quotes. Rejected quotes alone do not revise a verdict. Hard rules can independently override it.
+
+## Proposed comparison for the next study
+
+**Design proposal only.** Use a common decision stage for a controlled comparison of evidence collection. Keep the original single agent as an end-to-end reference. A generalist collector followed by a judge is a two-stage system. Describe its result as a comparison of collection strategies. It cannot by itself establish whether multiple agents outperform one end-to-end agent.
+
+```mermaid
+flowchart TD
+    P[Same model, initial evidence, tool access and total allowance] --> G[One generalist gathers findings]
+    P --> T[Trace specialist]
+    P --> C[Code specialist]
+    T --> U[Combine specialist findings]
+    C --> U
+    G --> V[Same citation policy per arm]
+    U --> V
+    V --> J[Same judge prompt in independent sessions]
+    J --> S[Same scoring rules per arm]
+    S --> M[Compare paired outcomes and actual costs]
+    classDef proposed fill:#d1f5e9,stroke:#08775c,color:#053b2d
+    class G,V,J proposed
+```
+
+Give each arm its own budget and evidence store. The shared boxes mean shared code, never pooled findings. Disable follow-ups for both. Charge the judge to the same arm as its collectors. This reduces differences in evidence filtering and judgment at the cost of an extra call for the generalist. Compare with the [study draft](STUDY.md) before selecting the primary question. The current spending projection does not enforce equal per-attempt ceilings.

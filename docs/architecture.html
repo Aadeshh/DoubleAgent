@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DoubleAgent · Follow one sample</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:820px;font:15px/1.4 var(--font-sans,system-ui);color:var(--foreground,#263340)}
+main{padding-block:8px}
+nav,.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+button{cursor:pointer;font:inherit;font-size:14px;font-weight:600;color:inherit;background:transparent;border:1px solid var(--border,#bdc9ce);border-radius:9px;padding:10px 4px}
+button[aria-pressed=true]{background:var(--foreground,#263340);color:var(--background,white)}
+.key{font:600 11px/1.5 var(--font-mono,monospace);letter-spacing:.09em;text-transform:uppercase}
+.line{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:18px 0 9px}
+.line span:last-child{font-size:12px}
+.node{display:flex;flex-direction:column;justify-content:center;text-align:center;border:1px solid var(--border,#bdc9ce);border-radius:10px;padding:11px 8px;overflow-wrap:anywhere}
+.node b{font-size:15px}
+.node small{font-size:13px;margin-top:3px;opacity:.86}
+.hot{background:color-mix(in srgb,var(--tone) 10%,transparent);border:2px solid var(--tone);padding:10px 7px}
+.hot b:before{content:'◆ ';color:var(--tone);font-size:11px}
+.tag{font-weight:650;color:var(--tone)}
+.arrow{text-align:center;height:25px;line-height:25px;font-size:19px}
+.wire{display:block;width:100%;height:28px;color:var(--muted-foreground,#758797)}
+.pair{gap:16px}
+.lanes{grid-template-rows:auto 1fr auto 1fr auto 1fr;gap:0 16px}
+.label{text-align:center;font-weight:650;font-size:13px;padding-bottom:7px}
+aside{margin-top:18px;border-left:3px solid var(--tone);padding-left:14px}
+aside p{margin:6px 0}
+code{font:12px/1.5 var(--font-mono,monospace);overflow-wrap:anywhere}
+#explain{min-height:6.8em}
+@media(min-width:600px){nav{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:480px){.pair{column-gap:8px}.node b{font-size:13px}.node small{font-size:12px}.key{font-size:10px}}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--blue:#75b9fa;--gold:#efb95f;--green:#57c4a3;--violet:#be9efa}}
+</style>
+</head>
+<body>
+<main>
+<nav aria-label="Highlight a decision">
+<button>1 · Label review</button><button>2 · Hidden IDs</button>
+<button>3 · Evidence today</button><button>4 · Proposed flow</button>
+</nav>
+<div class="line"><span class="key" id="status"></span><span class="tag">◆ Affected step</span></div>
+<div id="flow"></div>
+<aside aria-live="polite" id="explain"></aside>
+</main>
+<script>
+const decisions=[
+ ['var(--violet,#8551bd)','Why keep the review private?',
+ 'A build tool may legitimately launch a compiler. The reviewer records why that is expected. The agent sees the process event and must interpret it independently. A project-wide ID or a label explanation could give away the answer.',
+ 'eval/reviews.py → eval/audit.py'],
+ ['var(--blue,#286ab0)','How does the agent find the right file?',
+ 'The model asks for current. Its own MCP server resolves that alias to the selected artifact. The scorer still has the original identifier. This removes one hint while preserving package names and real evidence.',
+ 'agents/prompts.py → sandbox/server.py → eval/harness.py'],
+ ['var(--gold,#a16608)','Why does the order matter?',
+ 'A quote can prove that a compiler ran without proving malicious intent. Specialists filter unsupported quotes before judgment. The single agent can also request extra observations. Either difference could affect the score.',
+ 'agents/single.py · agents/specialists.py → eval/harness.py'],
+ ['var(--green,#087c63)','What would this experiment measure?',
+ 'Both paths would filter citations before independent judgments. This isolates one collector versus two specialists. The generalist now has a separate judge, so keep the original single agent as an end-to-end reference.',
+ 'Proposal only · See ARCHITECTURE.md and STUDY.md']
+]
+function node(title,detail,hot=false){
+ return '<div class="node'+(hot?' hot':'')+'"><b>'+title+'</b><small>'+detail+'</small></div>'
+}
+const down='<div class="arrow" aria-hidden="true">↓</div>'
+const fork=(join=false)=>'<svg class="wire" aria-hidden="true" viewBox="0 0 100 28" preserveAspectRatio="none"><path d="'+
+ (join?'M25 0V12H75V0M50 12V27':'M50 0V12H25V27M50 12H75V27')+
+ '" fill="none" stroke="currentColor" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>'
+function show(i){
+ const [tone,title,detail,where]=decisions[i], proposed=i===3
+ document.querySelector('main').style.setProperty('--tone',tone)
+ document.querySelectorAll('button').forEach((b,j)=>b.setAttribute('aria-pressed',i===j))
+ document.querySelector('#status').textContent=proposed?'Proposed · collection study':'Implemented · two benchmark arms'
+ const rows=proposed?[
+   [['Generalist','Source + trace'],['Two specialists','Source and trace in parallel']],
+   [['Check citations','Keep verified quotes'],['Check citations','Keep verified quotes']],
+   [['Judge A','Generalist evidence only'],['Judge B','Specialist evidence only']]
+ ]:[
+   [['Single agent','Source + trace'],['Two specialists','Source and trace in parallel']],
+   [['Optional follow-up','Can request another run'],['Check citations','Discard unsupported quotes']],
+   [['Own verdict','Uses its full context'],['Investigator verdict','Uses filtered findings']]
+ ]
+ document.querySelector('#flow').innerHTML=
+   node('Candidate manifest + private reviews','Optional offline audit · match by artifact digest',i===0)+
+   '<div class="arrow" style="font-size:12px">↓ Operator selects the reviewed split</div>'+
+   node('Evaluation harness','Retains the true label for scoring · schedules both methods',i===0)+down+
+   node('Shared initial report','Real sandbox observations or recorded fixtures')+down+
+   node('Agent prompts + MCP tools',proposed?'Same allowance per arm · no follow-ups':'Each attempt uses the alias “current” for its sample',i===1||proposed)+
+   fork()+'<div class="pair lanes"><div class="label">A · '+(proposed?'Generalist':'Single agent')+'</div><div class="label">B · Specialists</div>'+
+   rows.map((row,r)=>row.map(([a,b],c)=>node(a,b,proposed?(r!==0||c===0):i===2&&r===1)).join('')).join(down+down)+
+   '</div>'+fork(true)+
+   node('Check final quotes and apply hard rules','Score each verdict separately against the private label',i===0||i===2)+down+
+   node('Paired results','Two attempt records per sample per repeat · outcomes, citations and cost')
+ document.querySelector('#explain').innerHTML='<b>'+title+'</b><p>'+detail+'</p><code>'+where+'</code>'
+}
+document.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>show(i))
+show(2)
+</script>
+</body>
+</html>
