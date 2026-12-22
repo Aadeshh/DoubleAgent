@@ -1,6 +1,5 @@
 """Host orchestration, isolated phase evidence, and atomic run cache."""
 
-import fcntl
 import functools
 import hashlib
 import json
@@ -8,13 +7,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from doubleagent.sandbox import canaries, podman, staging
-from doubleagent.sandbox.base import refuse_sandbox_env
+from doubleagent.sandbox.base import applicable_phases, refuse_sandbox_env
 from doubleagent.schemas import PhaseResult, RunParams, Sample
 
 SAMPLES = Path(__file__).parents[3] / "data" / "samples"
@@ -336,15 +336,9 @@ def _declared(sample: Sample) -> list[dict]:
     return specs
 
 
-def _phases(sample: Sample, params: RunParams) -> tuple[str, ...]:
-    supported = {"skill": {"execute"}, "mcp": {"install", "execute"}}
-    return tuple(
-        p for p in params.phases if p in supported.get(sample.ecosystem, params.phases)
-    )
-
-
 def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
     params = params or RunParams()
+    requested = applicable_phases(sample.ecosystem, params)
     refuse_sandbox_env(params)
     artifact = artifact_path(sample)
     run_id = f"{sample.sha256[:12]}-{params.key()}"
@@ -363,7 +357,16 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
     }
     lock_path = RUNS / f".{run_id}.lock"
     with lock_path.open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if sys.platform == "win32":
+            # Windows can exercise the cache with mocked containers.
+            import msvcrt
+
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX)
         marker = _completion(final, run_id)
         image_free = {k: v for k, v in expected.items() if k != "image_key"}
         if (
@@ -379,7 +382,7 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
             except OSError, ValueError, AttributeError:
                 pass
             else:
-                if set(cached.phases) == set(_phases(sample, params)):
+                if set(cached.phases) == set(requested):
                     return cached
         if final.exists():
             shutil.rmtree(final)
@@ -390,7 +393,7 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
         try:
             inputs = {"/input/artifact": artifact}
             cacheable = True
-            if "install" in _phases(sample, params):
+            if "install" in requested:
                 try:
                     deps, note, cacheable = prefetch_dependencies(
                         sample, params.dependencies
@@ -411,7 +414,7 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
                 podman.scratch_volume(size_mib=WORK_MIB) as work_volume,
                 podman.ensure_sink() as sink,
             ):
-                for phase in _phases(sample, params):
+                for phase in requested:
                     phase_out = Path(tempfile.mkdtemp(prefix="da-phase-"))
                     started = time.monotonic()
                     try:

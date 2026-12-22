@@ -9,6 +9,15 @@ from typing import Protocol
 from doubleagent.sandbox.canaries import CANARY_ENV
 from doubleagent.schemas import BehaviorReport, RunParams
 
+
+def applicable_phases(ecosystem: str, params: RunParams) -> tuple[str, ...]:
+    """Only phases the driver supports for this ecosystem count toward coverage."""
+    supported = {"skill": {"execute"}, "mcp": {"install", "execute"}}
+    return tuple(
+        p for p in params.phases if p in supported.get(ecosystem, params.phases)
+    )
+
+
 MAX_PATTERN_CHARS = 200  # longest regex accepted by search_trace / search_source
 MAX_SEARCH_RESULTS = 50  # most lines one search returns
 SEARCH_TIMEOUT_SECONDS = 2.0  # total regex time per search call, across all lines

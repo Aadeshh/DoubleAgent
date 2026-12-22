@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 from fakes import upload_line
 
-from doubleagent.agents.evidence import validate_findings
-from doubleagent.sandbox.base import MAX_PATTERN_CHARS
+from doubleagent.agents.evidence import AttemptSandbox, validate_findings
+from doubleagent.sandbox.base import MAX_PATTERN_CHARS, BadRequest
 from doubleagent.sandbox.fake import FakeSandbox
 from doubleagent.schemas import Finding, RunParams
 
@@ -127,15 +127,63 @@ def test_mixed_findings_keep_order_and_count_invalid():
     assert check(good1, bad, good2) == ([good1, good2], 1)
 
 
-def test_trace_of_another_run_of_the_same_sample_passes():
-    """A verdict may cite a follow-up run's trace while only the first report is
-    known; a run of another sample still fails."""
+def test_source_prefix_preserves_original_and_refuses_ambiguous_name(monkeypatch):
+    f = finding("source", "source:index.js:4", "require('fs')")
+    assert check(f) == ([f], 0)
+    assert f.ref == "source:index.js:4"
+    monkeypatch.setattr(
+        FakeSandbox, "list_files", lambda *_: ["source:index.js", "index.js"]
+    )
+    assert check(f) == ([], 1)
+
+
+def test_quote_validation_does_not_establish_claim_correctness():
+    # Importing fs is real, but this line alone establishes no upload.
+    f = Finding(
+        claim="Uploads secrets",
+        ref_kind="source",
+        ref="index.js:4",
+        quote="require('fs')",
+    )
+    assert check(f) == ([f], 0)
+
+
+def test_cached_trace_requires_an_attempt_local_followup():
     sandbox = FakeSandbox(Path(__file__).parent / "fixtures")
     first = sandbox.run_sample("npm/timebomb-npm", RunParams())
     later = sandbox.run_sample("npm/timebomb-npm", RunParams(clock_offset_days=30))
     f = finding("trace", f"{later.run_id}:25", "Host: stats.example")
-    assert validate_findings([f], sandbox, [first]) == ([f], 0)
+    assert validate_findings([f], sandbox, [first]) == ([], 1)
     assert validate_findings([f], sandbox, [REPORT]) == ([], 1)
+    attempt = AttemptSandbox(sandbox, first)
+    other = AttemptSandbox(sandbox, first)
+    attempt.run_sample(first.sample_id, RunParams(clock_offset_days=30))
+    assert validate_findings([f], attempt, attempt.reports, stage="analyst") == ([f], 0)
+    with pytest.raises(BadRequest):
+        other.search_trace(later.run_id, "stats")
+    with pytest.raises(BadRequest):
+        attempt.list_files(REPORT.sample_id)
+    assert validate_findings([f], other, other.reports) == ([], 1)
+    assert other.evidence_counts == {"verdict.outside_attempt": 1}
+    assert attempt.evidence_counts == {"analyst.accepted": 1}
+
+
+def test_rejections_are_counted_separately():
+    attempt = AttemptSandbox(SANDBOX, REPORT)
+    findings = [
+        finding("source", "index.js:4", "missing"),
+        finding("trace", "bad", "quote"),
+        finding("source", "source:source:index.js:4", "fs"),
+        finding("source", "missing.js:1", "q"),
+        finding("source", "index.js:4", "  "),
+    ]
+    assert validate_findings(findings, attempt, attempt.reports) == ([], 5)
+    assert attempt.evidence_counts == {
+        "verdict.quote_not_found": 1,
+        "verdict.invalid_ref": 2,
+        "verdict.empty_quote": 1,
+        "verdict.sandbox_refusal": 1,
+    }
 
 
 def test_no_reports_means_nothing_checks():

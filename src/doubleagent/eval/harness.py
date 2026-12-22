@@ -33,7 +33,8 @@ from typing import Any
 
 import llm_compat
 
-from doubleagent.eval import baselines, dataset
+from doubleagent.agents.evidence import AttemptSandbox
+from doubleagent.eval import baselines, dataset, experiment
 from doubleagent.runtime import InvalidOutput, Runtime
 from doubleagent.sandbox.base import Sandbox
 from doubleagent.schemas import (
@@ -178,6 +179,21 @@ async def run(
     if split == "test":
         dataset.assert_frozen(manifest, manifest_dir)
 
+    if len(set(arms)) != len(arms) or len({s.id for s in manifest.samples}) != len(
+        manifest.samples
+    ):
+        raise ValueError("duplicate arm or sample id would overwrite an attempt")
+    experiment.bind(
+        runs_dir / split,
+        manifest,
+        arms,
+        sandbox,
+        make_runtime() if llm_arms else None,
+        guarddog="guarddog" in arms and guarddog is baselines.guarddog,
+        budget_usd=budget_usd,
+        concurrency=concurrency,
+        repeats=repeats,
+    )
     jobs = [
         (repeat, sample, arm)
         for repeat in range(repeats)
@@ -187,7 +203,9 @@ async def run(
     # The budget is for this invocation: saved attempts are reused for free.
     to_make = sum(
         arm in LLM_ARMS
-        and _saved(attempt_path(runs_dir, split, arm, sample.id, repeat), sample)
+        and _saved(
+            attempt_path(runs_dir, split, arm, sample.id, repeat), sample, arm, repeat
+        )
         is None
         for repeat, sample, arm in jobs
     )
@@ -207,7 +225,7 @@ async def run(
     async def one(repeat: int, sample: Sample, arm: str) -> Attempt | None:
         async with slots:  # FIFO, so attempts start in job order
             path = attempt_path(runs_dir, split, arm, sample.id, repeat)
-            attempt = _saved(path, sample)
+            attempt = _saved(path, sample, arm, repeat)
             new = attempt is None
             if new:
                 # Once tripped, no new LLM attempt starts; the baselines are free.
@@ -237,7 +255,7 @@ async def run(
     return attempts
 
 
-def _saved(path: Path, sample: Sample) -> Attempt | None:
+def _saved(path: Path, sample: Sample, arm: str, repeat: int) -> Attempt | None:
     """The attempt already saved at `path`, if a rerun should keep it.
 
     An error that cost nothing is retried (sandbox, GuardDog or harness failures, and
@@ -249,7 +267,12 @@ def _saved(path: Path, sample: Sample) -> Attempt | None:
         attempt = Attempt.model_validate_json(path.read_text())
     except OSError, ValueError:
         return None
-    if attempt.sample_id != sample.id or attempt.label_true != sample.label:
+    if (attempt.sample_id, attempt.label_true, attempt.arm, attempt.repeat) != (
+        sample.id,
+        sample.label,
+        arm,
+        repeat,
+    ):
         return None
     if attempt.outcome == "error" and attempt.cost_usd == 0:
         return None
@@ -276,6 +299,13 @@ async def _make_first_run(plan: _Plan, sample: Sample) -> _FirstRun:
     try:
         report = await asyncio.to_thread(
             plan.sandbox.run_sample, sample.id, RunParams()
+        )
+        await asyncio.to_thread(
+            experiment.check_dependencies,
+            plan.runs_dir / plan.split,
+            plan.sandbox,
+            sample,
+            record=True,
         )
         return _FirstRun(report, plan.fired_rules(report))
     except Exception as e:  # noqa: BLE001 -- infra error: every attempt on it is an error
@@ -328,13 +358,14 @@ async def _llm_attempt(
     log_file.parent.mkdir(parents=True, exist_ok=True)
     log_file.unlink(missing_ok=True)  # the recorder appends; start each attempt clean
     runtime = plan.make_runtime()
+    sandbox = AttemptSandbox(plan.sandbox, first.report)
     verdict: Verdict | None = None
     outcome: Outcome = "invalid"  # if the arm returns without a Verdict
     error: str | None = None
     with _trace_session(log_file):
         try:
             verdict = await plan.arm_functions[arm](
-                sample, first.report, plan.sandbox, runtime
+                sample, first.report, sandbox, runtime
             )
         except TimeoutError as e:
             outcome, error = "timeout", str(e) or "deadline passed"
@@ -352,7 +383,7 @@ async def _llm_attempt(
             # Same check for every arm, while the sandbox that ran any follow-ups is
             # open.
             valid, _ = await asyncio.to_thread(
-                plan.validate_findings, verdict.findings, plan.sandbox, [first.report]
+                plan.validate_findings, verdict.findings, sandbox, sandbox.reports
             )
         except Exception as e:  # noqa: BLE001 -- keep the paid usage; no label
             outcome, error = "error", f"{type(e).__name__}: {e}"
@@ -381,6 +412,8 @@ async def _llm_attempt(
         followup_runs=usage.followup_runs,
         findings_total=findings_total,
         findings_valid=findings_valid,
+        evidence_counts=dict(sandbox.evidence_counts),
+        evidence_run_ids=[r.run_id for r in sandbox.reports],
         llm_log_file=str(log_file),
         error=error,
         models_used=sorted(runtime.models_used),

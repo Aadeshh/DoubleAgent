@@ -319,7 +319,11 @@ def test_fixtures_are_consistent(sb):
     for path in reports:
         report = BehaviorReport.model_validate_json(path.read_text())
         sample = Sample.model_validate_json((path.parent / "sample.json").read_text())
-        assert report.sample_id == sample.id == str(path.parent.relative_to(FIXTURES))
+        assert (
+            report.sample_id
+            == sample.id
+            == path.parent.relative_to(FIXTURES).as_posix()
+        )
         assert path.stem == report.params.key()
         assert report.run_id == f"{sample.sha256[:12]}-{report.params.key()}"
         trace = path.parent / f"{report.run_id}.trace"

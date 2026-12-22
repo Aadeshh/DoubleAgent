@@ -213,6 +213,32 @@ def test_check_each_marks_each_finding():
         },
     ]
     assert casefiles.check_each(findings, sandbox, report) == [True, False]
+    prefixed = dict(
+        findings[0], ref_kind="source", ref="source:index.js:4", quote="require('fs')"
+    )
+    assert casefiles.check_each([prefixed], sandbox, report) == [True]
+    assert casefiles.check_each([prefixed], sandbox, report, legacy=True) == [False]
+
+
+def test_replay_limits_followup_trace_to_recorded_runs():
+    from doubleagent.sandbox.fake import FakeSandbox
+    from doubleagent.schemas import RunParams
+
+    sandbox = FakeSandbox(Path(__file__).parents[1] / "agents" / "fixtures")
+    first = sandbox.run_sample("npm/timebomb-npm", RunParams())
+    later = sandbox.run_sample(first.sample_id, RunParams(clock_offset_days=30))
+    findings = [
+        {
+            "claim": "c",
+            "ref_kind": "trace",
+            "ref": later.run_id + ":25",
+            "quote": "Host: stats.example",
+        }
+    ]
+    report = first.model_dump(mode="json")
+    runs = (first.run_id, later.run_id)
+    assert casefiles.check_each(findings, sandbox, report, runs[:1]) == [False]
+    assert casefiles.check_each(findings, sandbox, report, runs) == [True]
 
 
 def test_guarddog_result_keeps_raw_json_and_label(tmp_path):

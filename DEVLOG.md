@@ -848,3 +848,14 @@ Four review rounds over the whole PR; each finding fixed with a test.
 - In that case the Code Analyst wrote refs as `source:src/utils/swap.js:3` and the evidence check dropped all ten of
   its findings, so no code evidence reached the Investigator in round 1. Without the `source:` prefix, 9 of the 10
   pass.
+
+## 2026-12-22 - Week 1 offline implementation
+
+- A1. Added ARCHITECTURE.md and THREAT_MODEL.md. Pages requires the reusable Podman job and a JUnit check for missing or skipped probes. Tested synthetic reports only. Verify on the arm64 VM and in GitHub before claiming enforcement.
+- A2. The evaluation harness binds a split directory to experiment.json, pins staged dependency digests and checks attempt metadata. Invocation budgets are logged separately. Old directories remain reportable. Start new experiments with a fresh --runs-dir. No automatic legacy import.
+- A3. decision.py applies a conservative scanner policy independently of historical scoring. Shared driver phase selection avoids penalizing skills and MCP servers for unsupported phases. Callers must supply out-of-band failures. Real scan integration belongs to C1.
+- A4. AttemptSandbox limits tools and citations to the observed sample and runs. Attempt gained defaulted evidence_counts and evidence_run_ids fields for rejection accounting and case replay. Review these additive schema changes across tracks before merge. EVIDENCE_REVIEW.md documents a six-quote pilot.
+- A5. doubleagent demo uses two reduced recordings and one synthetic control with simulated answers. Windows uses a byte-range cache lock for mocked runs and deterministic fixture sorting. Real execution still requires Linux.
+- Python 3.14.11 on Windows. uv run --offline --locked doubleagent demo passed. Ruff lint and format passed. ty passed for Windows and Linux targets.
+- With PYTHONHASHSEED=0, pytest -q -m "not live and not podman" tests had 478 passes, 9 failures, 2 skips and 58 deselections. Failures involved Windows symlink privileges (4), Unix command execution (2), CRLF, archive link handling and process cleanup. Recheck on Linux. No failures were hidden with new skips.
+- Focused rerun with the same marker on tests/test_decision.py tests/test_schemas.py tests/agents tests/eval/test_harness.py tests/eval/test_metrics.py tests/site tests/sandbox/test_isolation_gate.py had 181 passes and 12 deselections. No paid requests, live samples or deployments.

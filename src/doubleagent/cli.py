@@ -17,6 +17,8 @@ from doubleagent.schemas import Manifest, Sample
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="doubleagent")
     sub = parser.add_subparsers(dest="cmd", required=True)
+    demo = sub.add_parser("demo", help="replay three offline examples without API keys")
+    demo.add_argument("--output", type=Path, default=Path("runs/demo.json"))
     sandbox = sub.add_parser("sandbox").add_subparsers(
         dest="sandbox_cmd", required=True
     )
@@ -41,6 +43,7 @@ def main(argv: list[str] | None = None) -> None:
         "--arms", required=True, help="comma-separated, e.g. rules_only,pipeline"
     )
     run.add_argument("--repeats", type=int, default=1)
+    run.add_argument("--runs-dir", type=Path, default=Path("runs"))
     run.add_argument("--concurrency", type=int, default=4)
     run.add_argument(
         "--budget",
@@ -103,6 +106,14 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     args = parser.parse_args(argv)
+    if args.cmd == "demo":
+        from doubleagent.demo import replay
+
+        try:
+            replay(args.output)
+        except OSError as exc:
+            parser.error(str(exc))
+        return
     if args.cmd == "data":
         _data(parser, args)
         return
@@ -157,6 +168,7 @@ def _eval_run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
                     args.repeats,
                     args.concurrency,
                     budget_usd=args.budget,
+                    runs_dir=args.runs_dir,
                     sandbox=sandbox,
                 )
             )

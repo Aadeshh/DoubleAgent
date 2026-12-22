@@ -214,6 +214,8 @@ class Attempt(BaseModel):
     llm_log_file: str | None  # path of the LLM request/response log for this attempt
     error: str | None = None
     models_used: list[str] = []  # OpenRouter model ids that served the verdict (sorted)
+    evidence_counts: dict[str, int] = Field(default_factory=dict)
+    evidence_run_ids: list[str] = Field(default_factory=list)
 
 
 def _sha256_json(obj: Any) -> str:

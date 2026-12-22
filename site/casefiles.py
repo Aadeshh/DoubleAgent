@@ -195,19 +195,40 @@ def _defang_all(v: object) -> object:
     return v
 
 
-def check_each(findings: list[dict], sandbox: Sandbox, report: dict) -> list[bool]:
+def check_each(
+    findings: list[dict],
+    sandbox: Sandbox,
+    report: dict,
+    runs: tuple[str, ...] = (),
+    legacy: bool = False,
+) -> list[bool]:
     """The real evidence check, one finding at a time: True when it is kept."""
     reports = [BehaviorReport.model_validate(report)]
-    return [
-        bool(validate_findings([Finding(**f)], sandbox, reports)[0]) for f in findings
-    ]
+    kept = []
+    for raw in findings:
+        f = Finding(**raw)
+        # Historical case files rejected the redundant source prefix. Do not
+        # retroactively show new evidence to the recorded investigator.
+        if legacy and f.ref_kind == "source" and f.ref.startswith("source:"):
+            kept.append(False)
+        else:
+            kept.append(
+                bool(validate_findings([f], sandbox, reports, recorded_runs=runs)[0])
+            )
+    return kept
 
 
-def checked(findings: list[dict], sandbox: Sandbox, report: dict) -> dict:
+def checked(
+    findings: list[dict],
+    sandbox: Sandbox,
+    report: dict,
+    runs: tuple[str, ...] = (),
+    legacy: bool = False,
+) -> dict:
     """One evidence-check stage: each finding, whether it is kept, and its trace lines."""
     return {
         "findings": findings,
-        "kept": check_each(findings, sandbox, report),
+        "kept": check_each(findings, sandbox, report, runs, legacy),
         "context": [finding_context(f, runner.RUNS) for f in findings],
     }
 
@@ -385,7 +406,13 @@ def rounds_for(arm: str, n: int) -> list[list]:
 
 
 def check_rounds(
-    sample: Sample, convs: list, n: int, sandbox: Sandbox, report: dict
+    sample: Sample,
+    convs: list,
+    n: int,
+    sandbox: Sandbox,
+    report: dict,
+    runs: tuple[str, ...] = (),
+    legacy: bool = False,
 ) -> dict:
     """The evidence check before each Investigator round, rerun one finding at a time; the
     kept findings so far must be exactly the ones the Investigator was shown."""
@@ -398,7 +425,7 @@ def check_rounds(
             if rr == r and role in ANALYSTS
             for f in findings_of(cs[-1])
         ]
-        stage = checked(found, sandbox, report)
+        stage = checked(found, sandbox, report, runs[:r], legacy)
         kept = [Finding(**f) for f, k in zip(found, stage["kept"], strict=True) if k]
         passed += cut_quotes(without_sample_id(kept, sample.id))
         [shown] = [
@@ -479,12 +506,25 @@ def build_case(
                 if role == "Investigator":
                     io["runs_left"] = runs_left(cs[0])
                 stages[stage] = io
-            if "check" in FIRST_ROUND[arm]:
-                stages.update(check_rounds(sample, convs, n, sandbox, report))
+            observed = [run_id]
             for r in range(2, n + 1):
-                stages.update(followup_round(sample, convs, r))
+                followup = followup_round(sample, convs, r)
+                observed.append(followup[key("report", r)]["run_id"])
+                stages.update(followup)
+            legacy = not attempt.get("evidence_run_ids")
+            runs = tuple(attempt.get("evidence_run_ids") or observed)
+            if runs[0] != run_id or any(
+                not rid.startswith(sample.sha256[:12] + "-") for rid in runs
+            ):
+                raise ValueError(f"{sample.id}: inconsistent evidence run IDs")
+            if "check" in FIRST_ROUND[arm]:
+                stages.update(
+                    check_rounds(sample, convs, n, sandbox, report, runs, legacy)
+                )
         if arm in AI_ARMS and verdict:
-            stages["evidence"] = checked(verdict["findings"], sandbox, report)
+            stages["evidence"] = checked(
+                verdict["findings"], sandbox, report, runs, legacy
+            )
             kept = sum(stages["evidence"]["kept"])
             if kept != attempt["findings_valid"]:
                 raise ValueError(

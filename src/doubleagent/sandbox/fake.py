@@ -58,7 +58,8 @@ class FakeSandbox(Sandbox):
     def _source_files(self, sample_id: str) -> list[tuple[str, Path]]:
         src = self._sample_dir(sample_id) / "src"
         out = []
-        for p in sorted(src.rglob("*")):
+        # Match Linux case-sensitive ordering on Windows for deterministic replay.
+        for p in sorted(src.rglob("*"), key=lambda path: path.parts):
             rel = p.relative_to(src).as_posix()
             try:
                 real = safe_join(src, rel)

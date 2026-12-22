@@ -1,5 +1,6 @@
 import asyncio
 import dataclasses
+import json
 import os
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import pytest
 from llm_compat._session import current_session
 
 from doubleagent import cli
-from doubleagent.eval import dataset, harness
+from doubleagent.eval import dataset, experiment, harness
 from doubleagent.eval.dataset import NotFrozen
 from doubleagent.runtime import BudgetExhausted, FakeModel, Runtime, Usage
 from doubleagent.sandbox.base import BadRequest
@@ -481,3 +482,62 @@ def test_rerun_keeps_saved_attempts_and_retries_free_errors(tmp_path):
     assert kept == [
         a for a in first if a.sample_id == STEALER and a.arm == "rules_only"
     ]
+
+
+def test_experiment_refuses_changed_inputs_before_calls(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "never-persist-this")
+    arm = Answers()
+    run(tmp_path, ["pipeline"], {"pipeline": arm})
+    path = tmp_path / "runs/dev/experiment.json"
+    original = path.read_text()
+    assert "never-persist-this" not in original
+    assert json.loads(original)["artifacts"][BCC] == SAMPLES[2].sha256
+    arm.calls.clear()
+    with pytest.raises(ValueError, match="experiment mismatch"):
+        run(tmp_path, ["pipeline"], {"pipeline": arm}, make_runtime=lambda: Runtime(4))
+    with pytest.raises(ValueError, match="experiment mismatch"):
+        run(
+            tmp_path,
+            ["pipeline"],
+            {"pipeline": arm},
+            manifest_dir=write_manifest(tmp_path, seed=7),
+        )
+    monkeypatch.setenv("DOUBLEAGENT_MODEL_SMALL", "different/model")
+    with pytest.raises(ValueError, match="experiment mismatch"):
+        run(tmp_path, ["pipeline"], {"pipeline": arm})
+    assert not arm.calls
+    assert path.read_text() == original
+
+
+def test_resume_with_corrupt_and_misfiled_attempts(tmp_path):
+    run(tmp_path, ["pipeline"], {"pipeline": Answers()})
+    path = harness.attempt_path(tmp_path / "runs", "dev", "pipeline", BCC, 0)
+    path.write_text("{")
+    other = harness.attempt_path(tmp_path / "runs", "dev", "pipeline", BENIGN, 0)
+    other.write_text(json.dumps({**json.loads(other.read_text()), "repeat": 5}))
+    arm = Answers()
+    run(tmp_path, ["pipeline"], {"pipeline": arm})
+    assert sorted(arm.calls) == sorted([BCC, BENIGN])
+
+
+def test_unversioned_attempts_are_never_adopted(tmp_path):
+    path = harness.attempt_path(tmp_path / "runs", "dev", "pipeline", BCC, 0)
+    path.parent.mkdir(parents=True)
+    path.write_text("legacy")
+    with pytest.raises(ValueError, match="unversioned results"):
+        run(tmp_path, ["pipeline"], {"pipeline": Answers()})
+    assert path.read_text() == "legacy"
+
+
+def test_staged_dependency_change_blocks_resume(tmp_path, monkeypatch):
+    monkeypatch.setattr(experiment.runner, "DEPS", tmp_path)
+    sample = SAMPLES[0]
+    sandbox = experiment.RealSandbox({sample.id: sample})
+    staged = tmp_path / f"{sample.sha256}-full"
+    staged.mkdir()
+    (staged / "fixture").write_text("original")
+    experiment.check_dependencies(tmp_path, sandbox, sample, record=True)
+    experiment.check_dependencies(tmp_path, sandbox, sample)
+    (staged / "fixture").write_text("different")
+    with pytest.raises(ValueError, match="dependencies changed"):
+        experiment.check_dependencies(tmp_path, sandbox, sample)
