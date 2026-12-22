@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 import threading
 import uuid
 from pathlib import Path
@@ -16,6 +17,20 @@ OWNER_LABEL = "doubleagent.owner_pid"
 
 
 def _process_alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        # Signal 0 is a POSIX probe. Windows needs a non-destructive handle check.
+        import _winapi
+
+        try:
+            handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+        except OSError as exc:
+            # ERROR_INVALID_PARAMETER means the PID no longer exists. Keep
+            # readers whose owner cannot be inspected (e.g. access denied).
+            return exc.winerror != 87
+        try:
+            return _winapi.WaitForSingleObject(handle, 0) != _winapi.WAIT_OBJECT_0
+        finally:
+            _winapi.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

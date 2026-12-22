@@ -691,6 +691,40 @@ def load_driver(monkeypatch, work: Path):
     return module, (work / "sample").resolve()
 
 
+@pytest.mark.parametrize("ecosystem", ["skill", "npm"])
+def test_shell_launch_arguments_and_environment(tmp_path, monkeypatch, ecosystem):
+    """Exercise driver decisions even on machines without a POSIX shell."""
+    driver, root = load_driver(monkeypatch, tmp_path)
+    monkeypatch.setenv("DA_PASSWORD", "fixture-password")
+    monkeypatch.setenv("GITHUB_TOKEN", "fixture-token")
+    for key, value in CANARY_ENV.items():
+        monkeypatch.setenv(key, value)
+    scripts = root / "scripts"
+    scripts.mkdir()
+    script = scripts / "check"
+    script.write_bytes(b"#!/bin/sh\nexit 0\n")
+    (scripts / "notes.txt").write_text("not executable")
+    (root / "package.json").write_text('{"name":"demo","bin":"scripts/check"}')
+    calls = []
+
+    def capture(args, *, cwd, env):
+        assert cwd == root
+        assert "DA_PASSWORD" not in env and "GITHUB_TOKEN" not in env
+        assert all(env.get(k) == v for k, v in CANARY_ENV.items())
+        calls.append(args)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(driver.subprocess, "run", capture)
+    driver.run_phase("execute", ecosystem)
+    expected = [("/bin/sh", str(script), "--help")]
+    if ecosystem == "skill":
+        expected.insert(0, ("/bin/sh", str(script)))
+    assert calls == expected
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="executes the Linux driver's /bin/sh"
+)
 def test_driver_runs_every_skill_script_and_hides_its_own_env(tmp_path, monkeypatch):
     driver, root = load_driver(monkeypatch, tmp_path)
     monkeypatch.setenv("DA_PASSWORD", "fixture-password")
@@ -790,6 +824,9 @@ def test_driver_runs_npm_bins_through_node(tmp_path, monkeypatch):
     assert (root / "ran").exists()
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="executes the Linux driver's /bin/sh"
+)
 def test_driver_runs_other_npm_bins_with_their_shebang(tmp_path, monkeypatch):
     driver, root = load_driver(monkeypatch, tmp_path)
     (root / "package.json").write_text('{"name": "x", "bin": "run.sh"}')

@@ -84,6 +84,7 @@ def test_a_member_listed_twice_keeps_the_last_copy(tmp_path):
     assert (root / "package.json").read_text() == '{"name": "x"}'
 
 
+@pytest.mark.usefixtures("symlink_support")
 def test_a_link_over_an_existing_file_is_skipped(tmp_path):
     path = tmp_path / "artifact.zip"
     with zipfile.ZipFile(path, "w") as out:
@@ -111,6 +112,7 @@ def test_a_nested_archive_beside_metadata_is_unpacked(tmp_path, extra):
     assert files_in(root) == {"package.json"}
 
 
+@pytest.mark.usefixtures("symlink_support")
 def test_a_link_a_later_link_points_outside_is_removed(tmp_path):
     """`sub/p -> ../q/..` is inside while q is missing; `q -> .` then makes it the
     folder above the package."""
@@ -128,6 +130,7 @@ def test_a_link_a_later_link_points_outside_is_removed(tmp_path):
     assert not (root / "sub" / "p").is_symlink()
 
 
+@pytest.mark.usefixtures("symlink_support")
 def test_looping_links_are_removed(tmp_path, monkeypatch):
     """Python 3.12 (the image's) raises on a loop; a crash would skip every phase."""
     path = tmp_path / "artifact.zip"
@@ -153,6 +156,7 @@ def test_looping_links_are_removed(tmp_path, monkeypatch):
     assert not [p for p in root.iterdir() if p.is_symlink()]
 
 
+@pytest.mark.usefixtures("symlink_support")
 def test_a_link_that_only_stays_inside_by_its_folder_name_is_removed(tmp_path):
     """`x -> ../package/package.json` resolves inside the root, but the root is moved
     to /work/sample, where it would point out; an absolute link is never kept either."""
@@ -183,6 +187,7 @@ def test_an_unpack_error_never_names_a_member(tmp_path):
     assert isinstance(failure.value, archive.UnpackError)
 
 
+@pytest.mark.usefixtures("symlink_support")
 def test_a_link_through_a_folder_link_that_points_out_after_the_move_is_removed(
     tmp_path,
 ):
@@ -202,6 +207,7 @@ def test_a_link_through_a_folder_link_that_points_out_after_the_move_is_removed(
     assert not (root / "y").is_symlink()
 
 
+@pytest.mark.usefixtures("symlink_support")
 def test_a_link_through_a_link_named_like_the_root_is_removed(tmp_path):
     """With `package -> .` inside, `d/../package/f` reads the same by name and by the
     kernel's walk while the root is called package, and points out once it is moved."""

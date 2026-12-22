@@ -60,7 +60,7 @@ def test_driver_reads_only_static_files(tmp_path):
     assert "2: control=\\x01\\xff" in json.loads(read.stdout)["ok"]
 
 
-def test_driver_skips_symlink_loops(tmp_path):
+def test_driver_skips_symlink_loops(tmp_path, symlink_support):
     root = tmp_path / "source"
     root.mkdir()
     (root / "safe.py").write_text("hello\n")
@@ -83,18 +83,18 @@ def test_driver_rejects_path_escape_and_bad_regex(tmp_path):
         assert regex.returncode == 2
 
 
-def test_reader_errors_never_show_the_unpacked_path(tmp_path):
+@pytest.mark.parametrize("path", ["missing.py", "loop"])
+def test_reader_errors_never_show_the_unpacked_path(tmp_path, path, request):
     """Agents read these errors, and the unpacked path holds DataDog's dated folder."""
     root = tmp_path / "2024-05-22-demo-v0.2" / "demo-0.2"
     root.mkdir(parents=True)
     (root / "safe.py").write_text("hello\n")
-    (root / "loop").symlink_to("loop")
-    for path in ("missing.py", "loop"):
-        missing = invoke({"op": "read", "root": str(root), "path": path})
-        assert missing.returncode == 2
-        assert "2024" not in missing.stdout and "demo" not in missing.stdout, (
-            missing.stdout
-        )
+    if path == "loop":
+        request.getfixturevalue("symlink_support")
+        (root / "loop").symlink_to("loop")
+    missing = invoke({"op": "read", "root": str(root), "path": path})
+    assert missing.returncode == 2
+    assert "2024" not in missing.stdout and "demo" not in missing.stdout, missing.stdout
 
 
 def test_source_response_budget_preserves_exact_matches(tmp_path):
@@ -214,7 +214,7 @@ def fake_tree(tmp_path: Path) -> tuple[FakeSandbox, Path]:
     return FakeSandbox(tmp_path), src
 
 
-def test_links_to_one_big_file_give_one_skipped_row(tmp_path):
+def test_links_to_one_big_file_give_one_skipped_row(tmp_path, symlink_support):
     fake, src = fake_tree(tmp_path)
     with (src / "big.bin").open("wb") as big:
         big.truncate(8 * 1024 * 1024 + 1)

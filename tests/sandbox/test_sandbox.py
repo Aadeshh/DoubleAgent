@@ -112,7 +112,7 @@ def test_read_file_rejects_path_escape(sb):
         sb.list_files("npm/npm-stealer\0")
 
 
-def test_symlink_outside_src_rejected(tmp_path):
+def test_symlink_outside_src_rejected(tmp_path, symlink_support):
     root = tmp_path / "fake"
     src = root / "npm" / "x" / "src"
     src.mkdir(parents=True)

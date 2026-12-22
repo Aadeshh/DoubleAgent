@@ -882,3 +882,16 @@ Four review rounds over the whole PR; each finding fixed with a test.
 - Kept single_agent and all five other original methods. Added generalist_context and specialists_context with the same tools per collector, initial evidence, total tool turns, shared per-attempt runtime, citation filter and separate judge. specialists_checked withholds the bounded counts to isolate judge context. Co-occurrence signals do not force labels.
 - eval report writes rule_impact.csv from the stored raw and final labels. eval estimate --context selects the new pair. Guarded requests reserve funds before dispatch, disable automatic HTTP retries, and stop on unreliable cost accounting. No provider-side ceiling has been verified.
 - 248 focused offline tests passed with 12 deselected. Ruff, format and ty passed. The experimental arms have no live benchmark results. Study sizing, approval and infrastructure remain pending.
+
+## 2026-12-22 - Windows offline test triage (#2)
+
+Reproduced the Windows-specific causes from the nine failures and separated portable checks from Linux integration work. Rerun the same revision on Linux before closing #2.
+
+| Original failures | Diagnosis and change |
+|---|---|
+| 1 encrypted archive round trip | Windows text mode translated LF to CRLF before packaging. Write the fixture as UTF-8 with LF. Archive bytes and the assertion are unchanged. |
+| 1 archive link, 3 reader links, 1 sandbox link | Windows denied symbolic link creation (1314). Probe the filesystem and skip only that privilege error. The archive driver tolerates failed links, so five additional archive tests that could pass without exercising links now skip explicitly. Missing-file redaction runs separately. |
+| 1 leftover reader cleanup | The POSIX signal-zero check was unsuitable for Windows. A zero-timeout wait on a Windows process handle distinguishes completed processes from live ones. Keep readers when access is denied. |
+| 2 shell-based driver tests | Linux /bin/sh was unavailable on Windows, producing exit 126. Retain actual shell tests on Linux. Exercise skill and npm argument selection and environment filtering on all platforms with a captured subprocess call. |
+
+Windows Python 3.14, PYTHONHASHSEED=0, pytest -q -rs -m "not live and not podman" src tests site produced 523 passes, 14 skips and 58 deselections. Skips covered ten link tests, two shell tests, Python 3.12 syntax and Node. Ruff, formatting, ty and an isolated offline demo passed. Windows results provide no assurance about sandbox isolation.
