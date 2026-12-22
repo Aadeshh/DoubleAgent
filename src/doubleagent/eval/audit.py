@@ -8,6 +8,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from doubleagent.eval.reviews import summarize_reviews
 from doubleagent.schemas import Manifest
 
 
@@ -21,7 +22,14 @@ def _read(path: Path) -> Manifest:
     return manifest
 
 
-def audit(candidate: Path, against: list[Path], families: Path | None = None) -> dict:
+def audit(
+    candidate: Path,
+    against: list[Path],
+    families: Path | None = None,
+    *,
+    reviews: Path | None = None,
+    primary: bool = False,
+) -> dict:
     """Compare a proposed test split with itself and all supplied prior splits.
 
     Prior splits can overlap each other (for example, a pilot drawn from dev).
@@ -29,6 +37,8 @@ def audit(candidate: Path, against: list[Path], families: Path | None = None) ->
     """
     if not against:
         raise ValueError("supply at least one reference manifest")
+    if primary and (families is None or reviews is None):
+        raise ValueError("--primary requires --families and --reviews")
     holdout = _read(candidate)
     if holdout.split != "test":
         raise ValueError("candidate must be a test manifest")
@@ -87,5 +97,9 @@ def audit(candidate: Path, against: list[Path], families: Path | None = None) ->
         "counts": counts,
         "family_check": "checked" if groups is not None else "not supplied",
         "family_map_digest": family_digest,
+        "primary": primary,
+        "reviews": summarize_reviews(reviews, holdout, primary=primary)
+        if reviews is not None
+        else None,
         "conflicts": conflicts,
     }

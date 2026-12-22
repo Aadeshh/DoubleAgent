@@ -59,6 +59,14 @@ def main(argv: list[str] | None = None) -> None:
         help="replay recorded runs from this fixtures directory (FakeSandbox) "
         "instead of running samples in Podman",
     )
+    pilot = evaluate.add_parser(
+        "estimate", help="estimate cost from saved dev attempts only"
+    )
+    pilot.add_argument("--runs-dir", type=Path, required=True)
+    pilot.add_argument("--manifest-dir", type=Path, required=True)
+    pilot.add_argument("--pilot-repeats", type=int, required=True)
+    pilot.add_argument("--artifacts", type=int, required=True)
+    pilot.add_argument("--repeats", type=int, required=True)
     report = evaluate.add_parser(
         "report", help="write summary.csv, pairwise.csv and figures for a split"
     )
@@ -77,6 +85,12 @@ def main(argv: list[str] | None = None) -> None:
     audit.add_argument("candidate", type=Path)
     audit.add_argument("--against", type=Path, nargs="+", required=True)
     audit.add_argument("--families", type=Path, help="JSON mapping SHA-256 to family")
+    audit.add_argument("--reviews", type=Path, help="private candidate label reviews")
+    audit.add_argument(
+        "--primary",
+        action="store_true",
+        help="require reviewed families and real samples only",
+    )
     select = data.add_parser(
         "select", help="choose DataDog samples into dev.json and test.json"
     )
@@ -121,6 +135,28 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.cmd == "data":
         _data(parser, args)
+        return
+    if args.cmd == "eval" and args.eval_cmd == "estimate":
+        from doubleagent.eval import dataset, metrics, pilot
+
+        try:
+            dev = dataset.load("dev", args.manifest_dir)
+            identity = json.loads((args.runs_dir / "dev/experiment.json").read_bytes())
+            if (
+                not isinstance(identity, dict)
+                or identity.get("split_digest") != dev.digest()
+            ):
+                raise ValueError("experiment does not match the dev manifest")
+            estimate = pilot.estimate(
+                metrics.load_attempts("dev", args.runs_dir),
+                dev,
+                pilot_repeats=args.pilot_repeats,
+                artifacts=args.artifacts,
+                repeats=args.repeats,
+            )
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(estimate, indent=2, sort_keys=True))
         return
     if args.cmd == "eval" and args.eval_cmd == "report":
         _eval_report(parser, args)
@@ -231,7 +267,13 @@ def _data(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
         from doubleagent.eval.audit import audit
 
         try:
-            result = audit(args.candidate, args.against, args.families)
+            result = audit(
+                args.candidate,
+                args.against,
+                args.families,
+                reviews=args.reviews,
+                primary=args.primary,
+            )
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
         print(json.dumps(result, indent=2, sort_keys=True))

@@ -48,6 +48,11 @@ The family file maps each lowercase artifact SHA-256 to a reviewed family ID acr
 all inputs. Omitting it gives a preliminary check only. The audit cannot infer
 unknown forks or establish label quality. It never changes or freezes a split.
 
+For the proposed real-only study, add `--reviews runs/private/reviews.json --primary`.
+See the [review format and comparison protocol](STUDY.md) for prerequisites,
+cost estimation and limitations. The primary audit is opt-in and separate from
+`data freeze`.
+
 ## Resuming evaluations
 
 Use the same `--runs-dir` for `eval run` and `eval report`. Each split stores an

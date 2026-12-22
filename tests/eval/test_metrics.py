@@ -1,7 +1,9 @@
+import json
+
 import pytest
 
 from doubleagent import cli
-from doubleagent.eval import metrics
+from doubleagent.eval import metrics, pilot
 from doubleagent.schemas import (
     Attempt,
     BehaviorReport,
@@ -64,6 +66,74 @@ def sample(sample_id: str, label: Label, dataset: str) -> Sample:
         sha256="0" * 64,
         language="js",
     )
+
+
+def test_estimate_cli_includes_paid_failures_and_verifies_digest(tmp_path, capsys):
+    dev = Manifest(split="dev", seed=0, samples=[sample("npm/a", "Safe", "fixture")])
+    (tmp_path / "dev.json").write_text(dev.model_dump_json())
+    for arm in pilot.ARMS:
+        folder = tmp_path / "dev" / arm / "npm"
+        folder.mkdir(parents=True)
+        for repeat in range(2):
+            row = attempt("npm/a", "Safe", "Safe", arm=arm, repeat=repeat)
+            if arm == "specialists" and repeat == 1:
+                row = attempt(
+                    "npm/a",
+                    "Safe",
+                    None,
+                    arm=arm,
+                    repeat=1,
+                    outcome="timeout",
+                    cost_usd=0.05,
+                )
+            (folder / f"a.{repeat}.json").write_text(row.model_dump_json())
+    identity = tmp_path / "dev/experiment.json"
+    args = [
+        "eval",
+        "estimate",
+        "--runs-dir",
+        str(tmp_path),
+        "--manifest-dir",
+        str(tmp_path),
+        "--pilot-repeats",
+        "2",
+        "--artifacts",
+        "100",
+        "--repeats",
+        "3",
+    ]
+    identity.write_text("{}")
+    with pytest.raises(SystemExit) as exc:
+        cli.main(args)
+    assert exc.value.code == 2
+    identity.write_text(json.dumps({"split_digest": dev.digest()}))
+    cli.main(args)
+    result = json.loads(capsys.readouterr().out)
+    assert result["pilot"]["specialists"]["outcomes"]["timeout"] == 1
+    assert result["pilot"]["specialists"]["mean_attempt_usd"] == 0.03
+    assert result["projected_attempts"] == 600
+    assert result["estimated_usd_before_contingency"] == 12
+
+
+@pytest.mark.parametrize(
+    "problem",
+    ["missing", "duplicate", "zero", "negative", "nan", "wrong_id", "wrong_repeat"],
+)
+def test_incomplete_or_unusable_pilot_rejected(problem):
+    dev = Manifest(split="dev", seed=0, samples=[sample("npm/a", "Safe", "fixture")])
+    rows = [attempt("npm/a", "Safe", "Safe", arm=arm) for arm in pilot.ARMS]
+    if problem == "missing":
+        rows.pop()
+    elif problem == "duplicate":
+        rows.append(rows[0])
+    elif problem == "wrong_id":
+        rows[0].sample_id = "npm/b"
+    elif problem == "wrong_repeat":
+        rows[0].repeat = 1
+    else:
+        rows[0].cost_usd = {"zero": 0, "negative": -1, "nan": float("nan")}[problem]
+    with pytest.raises(ValueError):
+        pilot.estimate(rows, dev, pilot_repeats=1, artifacts=100, repeats=2)
 
 
 def behaviour(**fields) -> BehaviorReport:

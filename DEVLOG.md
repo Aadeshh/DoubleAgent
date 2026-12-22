@@ -870,3 +870,9 @@ Four review rounds over the whole PR; each finding fixed with a test.
 - The single agent and analysts previously received the internal sample ID in metadata and serialized reports. IDs can encode labels. Each in-process agent tool server now binds the constant alias current to one sample, including follow-up reports and sandbox refusals. Standalone MCP clients retain normal addressing.
 - Source citations in recorded cases use the original manifest ID at verification time. Package names, versions, raw source and trace evidence remain visible. This addresses a specific source of label leakage and does not establish complete blinding or explain prior score differences.
 - 164 focused offline tests passed, plus Ruff and ty. A separate broader run failed test_symlink_outside_src_rejected before the assertion because Windows denied symlink creation (WinError 1314). No model calls or new sample execution.
+
+## 2026-12-22 - Review metadata and pilot planning (#4, #5)
+
+- Added private digest-keyed review validation and per-origin hard-benign counts to data audit. Optional --primary requires a family map and a real-only reviewed candidate. This does not certify labels or change data freeze.
+- Added eval estimate for recorded development attempts and a draft matched-comparison protocol in STUDY.md. The single agent still needs matched verification and tool access. Per-attempt spending enforcement is outstanding.
+- 194 focused offline tests passed with 12 deselected. Ruff, formatting, ty and the documented review example passed. No fresh corpus, paid pilot or holdout run.
