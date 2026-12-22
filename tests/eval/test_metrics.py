@@ -320,6 +320,32 @@ def write_attempt(runs, split: str, a: Attempt) -> None:
     path.write_text(a.model_dump_json())
 
 
+def test_context_estimate_uses_only_selected_pair():
+    dev = Manifest(split="dev", seed=1, samples=[sample("npm/a", "Safe", "fixture")])
+    rows = [attempt("npm/a", "Safe", "Safe", arm=arm) for arm in pilot.CONTEXT_ARMS]
+    rows.append(attempt("npm/a", "Safe", "Safe", arm="single_agent", cost_usd=10))
+    estimate = pilot.estimate(
+        rows, dev, pilot_repeats=1, artifacts=1, repeats=1, context=True
+    )
+    assert estimate["estimated_usd_before_contingency"] == 0.02
+
+
+def test_rule_impact_recomputes_raw_accuracy_and_preserves_failures():
+    fixed = attempt("npm/a", "Malicious", "Malicious")
+    harmed = attempt("npm/b", "Safe", "Malicious")
+    fixed.label_raw = harmed.label_raw = "Safe"
+    failed = attempt("npm/c", "Malicious", None, outcome="timeout")
+    raw, final = metrics.rule_impact(
+        [fixed, harmed, failed, attempt("npm/d", "Safe", "Safe", arm="rules_only")]
+    ).to_dicts()
+    assert raw["tp"] == 0 and raw["tn"] == 1 and raw["fp"] == 0
+    assert final["tp"] == 1 and final["tn"] == 0 and final["fp"] == 1
+    assert final["no_verdict"] == raw["no_verdict"] == 1
+    assert final["corrections"] == final["regressions"] == 1
+    assert metrics.rule_impact([fixed])["accuracy"].to_list() == [0.0, 1.0]
+    assert fixed.outcome == "correct" and fixed.label_final == "Malicious"
+
+
 def test_report_writes_tables_and_figures(tmp_path):
     runs = tmp_path / "runs"
     for arm in ("pipeline", "rules_only"):
@@ -334,7 +360,7 @@ def test_report_writes_tables_and_figures(tmp_path):
     }
     tables = metrics.report("test", samples=samples, runs_dir=runs, reports={})
     out = runs / "test"
-    for name in ("summary", "pairwise", "error_buckets"):
+    for name in ("summary", "rule_impact", "pairwise", "error_buckets"):
         assert (out / f"{name}.csv").is_file()
     for name in ("accuracy", "cost_f1", "confusion"):
         assert (out / "figures" / f"{name}.png").read_bytes()[:4] == b"\x89PNG"

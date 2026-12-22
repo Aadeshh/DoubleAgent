@@ -876,3 +876,9 @@ Four review rounds over the whole PR; each finding fixed with a test.
 - Added private digest-keyed review validation and per-origin hard-benign counts to data audit. Optional --primary requires a family map and a real-only reviewed candidate. This does not certify labels or change data freeze.
 - Added eval estimate for recorded development attempts and a draft matched-comparison protocol in STUDY.md. The single agent still needs matched verification and tool access. Per-attempt spending enforcement is outstanding.
 - 194 focused offline tests passed with 12 deselected. Ruff, formatting, ty and the documented review example passed. No fresh corpus, paid pilot or holdout run.
+
+## 2026-12-22 - Controlled evidence collection and rule impact (#5)
+
+- Kept single_agent and all five other original methods. Added generalist_context and specialists_context with the same tools per collector, initial evidence, total tool turns, shared per-attempt runtime, citation filter and separate judge. specialists_checked withholds the bounded counts to isolate judge context. Co-occurrence signals do not force labels.
+- eval report writes rule_impact.csv from the stored raw and final labels. eval estimate --context selects the new pair. Guarded requests reserve funds before dispatch, disable automatic HTTP retries, and stop on unreliable cost accounting. No provider-side ceiling has been verified.
+- 248 focused offline tests passed with 12 deselected. Ruff, format and ty passed. The experimental arms have no live benchmark results. Study sizing, approval and infrastructure remain pending.

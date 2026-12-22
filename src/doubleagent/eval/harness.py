@@ -23,11 +23,13 @@ Run with PYTHONHASHSEED=0 in the environment when Python starts (Graph join orde
 
 import asyncio
 import importlib
+import math
 import os
 import time
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -57,11 +59,16 @@ type ValidateFunction = Callable[
 ]
 type GuarddogFunction = Callable[[Sample], Label]
 
-LLM_ARMS = ("single_agent", "pipeline", "specialists", "followups")
+CONTEXT_ARMS = ("generalist_context", "specialists_context")
+GUARDED_ARMS = (*CONTEXT_ARMS, "specialists_checked")
+LLM_ARMS = ("single_agent", "pipeline", "specialists", "followups", *GUARDED_ARMS)
 ARMS = frozenset({"rules_only", "guarddog", *LLM_ARMS})
 # Where the real functions live. Imported on first use, so the harness runs with stubs
 # before the sandbox and agents PRs merge; tests always pass their own.
 ARM_FUNCTIONS: dict[str, str] = {
+    "generalist_context": "doubleagent.agents.collectors:run_generalist",
+    "specialists_context": "doubleagent.agents.collectors:run_specialists",
+    "specialists_checked": "doubleagent.agents.collectors:run_checked_only",
     "single_agent": "doubleagent.agents.single:run_single_agent",
     "pipeline": "doubleagent.agents.pipeline:run_pipeline",
     "specialists": "doubleagent.agents.specialists:run_specialists",
@@ -163,7 +170,7 @@ async def run(
     if repeats < 1 or concurrency < 1:
         raise ValueError("repeats and concurrency must be at least 1")
     llm_arms = [a for a in arms if a in LLM_ARMS]
-    if llm_arms and budget_usd <= 0:
+    if llm_arms and (not math.isfinite(budget_usd) or budget_usd <= 0):
         raise ValueError("LLM arms need a budget above 0")
     given = arm_functions or {}
     functions = {a: given.get(a) or load_function(ARM_FUNCTIONS[a]) for a in llm_arms}
@@ -183,12 +190,17 @@ async def run(
         manifest.samples
     ):
         raise ValueError("duplicate arm or sample id would overwrite an attempt")
+    limits = make_runtime() if llm_arms else None
+    if set(arms).intersection(GUARDED_ARMS) and (
+        limits is None or limits.attempt_usd is None
+    ):
+        raise ValueError("context arms require --attempt-budget and --request-reserve")
     experiment.bind(
         runs_dir / split,
         manifest,
         arms,
         sandbox,
-        make_runtime() if llm_arms else None,
+        limits,
         guarddog="guarddog" in arms and guarddog is baselines.guarddog,
         budget_usd=budget_usd,
         concurrency=concurrency,
@@ -209,6 +221,12 @@ async def run(
         is None
         for repeat, sample, arm in jobs
     )
+    if (
+        limits
+        and limits.attempt_usd is not None
+        and to_make * Decimal(str(limits.attempt_usd)) > Decimal(str(budget_usd))
+    ):
+        raise ValueError("new attempt allowances exceed --budget")
     plan = _Plan(
         split=split,
         runs_dir=runs_dir,
@@ -274,6 +292,8 @@ def _saved(path: Path, sample: Sample, arm: str, repeat: int) -> Attempt | None:
         repeat,
     ):
         return None
+    if attempt.error and attempt.error.startswith("BillingError:"):
+        raise ValueError(f"reconcile uncertain charges before resuming {path}")
     if attempt.outcome == "error" and attempt.cost_usd == 0:
         return None
     return attempt
@@ -373,6 +393,10 @@ async def _llm_attempt(
             outcome, error = "invalid", str(e)
         except Exception as e:  # noqa: BLE001 -- BudgetExhausted or a bug: outcome error
             outcome, error = "error", f"{type(e).__name__}: {e}"
+    if runtime.billing_error or runtime.unsettled_cost():
+        reason = runtime.billing_error or "unsettled provider request"
+        plan.budget.stop_message = f"BillingError: {reason}"
+        verdict, outcome, error = None, "error", plan.budget.stop_message
     label_raw = label_final = None
     findings_total = findings_valid = 0
     if not isinstance(verdict, Verdict):

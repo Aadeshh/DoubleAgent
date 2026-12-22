@@ -46,11 +46,17 @@ def main(argv: list[str] | None = None) -> None:
     run.add_argument("--repeats", type=int, default=1)
     run.add_argument("--runs-dir", type=Path, default=Path("runs"))
     run.add_argument("--concurrency", type=int, default=4)
+    run.add_argument("--attempt-budget", type=float, help="USD allowance per verdict")
+    run.add_argument(
+        "--request-reserve",
+        type=float,
+        help="conservative USD reserve per in-flight call",
+    )
     run.add_argument(
         "--budget",
         type=float,
         default=0.0,
-        help="USD cap for new LLM attempts in this run (required); saved attempts are reused for free",
+        help="USD budget for new LLM attempts (projection only without per-attempt limits)",
     )
     run.add_argument(
         "--fixtures",
@@ -65,10 +71,14 @@ def main(argv: list[str] | None = None) -> None:
     pilot.add_argument("--runs-dir", type=Path, required=True)
     pilot.add_argument("--manifest-dir", type=Path, required=True)
     pilot.add_argument("--pilot-repeats", type=int, required=True)
+    pilot.add_argument(
+        "--context", action="store_true", help="estimate the two context arms"
+    )
     pilot.add_argument("--artifacts", type=int, required=True)
     pilot.add_argument("--repeats", type=int, required=True)
     report = evaluate.add_parser(
-        "report", help="write summary.csv, pairwise.csv and figures for a split"
+        "report",
+        help="write summary.csv, rule_impact.csv, pairwise.csv and figures for a split",
     )
     report.add_argument("--split", default="test", choices=["dev", "test", "redteam"])
     report.add_argument("--runs-dir", type=Path, default=Path("runs"))
@@ -151,6 +161,7 @@ def main(argv: list[str] | None = None) -> None:
                 metrics.load_attempts("dev", args.runs_dir),
                 dev,
                 pilot_repeats=args.pilot_repeats,
+                context=args.context,
                 artifacts=args.artifacts,
                 repeats=args.repeats,
             )
@@ -187,6 +198,7 @@ def main(argv: list[str] | None = None) -> None:
 
 def _eval_run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     from doubleagent.eval import dataset, harness
+    from doubleagent.runtime import Runtime
 
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]
     if set(arms) & set(harness.LLM_ARMS) and os.environ.get("PYTHONHASHSEED") != "0":
@@ -209,6 +221,10 @@ def _eval_run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
                     args.repeats,
                     args.concurrency,
                     budget_usd=args.budget,
+                    make_runtime=lambda: Runtime(
+                        attempt_usd=args.attempt_budget,
+                        request_reserve_usd=args.request_reserve,
+                    ),
                     runs_dir=args.runs_dir,
                     sandbox=sandbox,
                 )
@@ -244,7 +260,7 @@ def _eval_report(parser: argparse.ArgumentParser, args: argparse.Namespace) -> N
         parser.error(str(e))
     out = args.runs_dir / args.split
     print(tables["summary"])
-    print(f"wrote {out}/summary.csv, pairwise.csv and figures/")
+    print(f"wrote {out}/summary.csv, rule_impact.csv, pairwise.csv and figures/")
     if "error_buckets" not in tables:
         print("no cached sandbox runs: error buckets skipped")
 

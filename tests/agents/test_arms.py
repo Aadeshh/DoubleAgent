@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from doubleagent.agents import collectors
 from doubleagent.agents.pipeline import run_pipeline
 from doubleagent.agents.single import run_single_agent
 from doubleagent.agents.specialists import run_specialists, run_with_followups
@@ -13,7 +14,14 @@ from doubleagent.sandbox.fake import FakeSandbox
 from doubleagent.schemas import RunParams, Sample
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "fake"
-ARMS = [run_pipeline, run_specialists, run_with_followups, run_single_agent]
+ARMS = [
+    run_pipeline,
+    run_specialists,
+    run_with_followups,
+    run_single_agent,
+    collectors.run_generalist,
+    collectors.run_specialists,
+]
 
 
 def run(arm, runtime: Runtime):

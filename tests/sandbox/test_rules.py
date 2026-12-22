@@ -1,4 +1,4 @@
-from doubleagent.sandbox.rules import fired_rules
+from doubleagent.sandbox.rules import fired_rules, review_context
 from doubleagent.schemas import BehaviorReport, NetworkEvent, RunParams
 
 
@@ -48,3 +48,31 @@ def test_rules_only_force_malicious_for_canary_delivery():
         "canary_exfil",
         "canary_written_outside",
     ]
+
+
+def test_context_is_bounded_and_cannot_force_a_verdict():
+    observed = report(
+        processes=[
+            {"argv": ["/bin/sh", "private-command"], "parent": None},
+            {"argv": [], "parent": None},
+        ],
+        sensitive_reads=["private-path"],
+        truncated=True,
+        network=[
+            NetworkEvent(
+                dns="private-name",
+                dst=None,
+                port=443,
+                sni=None,
+                bytes=8,
+                canary_hit=False,
+                payload_head="private-payload",
+            )
+        ],
+    )
+    context = review_context(observed)
+    assert context["shell_process_count"] == 1
+    assert context["sensitive_reads_and_network_observed"]
+    assert context["truncated"]
+    assert "private" not in str(context)
+    assert fired_rules(observed) == []

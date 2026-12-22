@@ -4,6 +4,7 @@ import math
 from collections import Counter
 from decimal import Decimal
 
+from doubleagent.eval.harness import CONTEXT_ARMS
 from doubleagent.schemas import Attempt, Manifest
 
 ARMS = ("single_agent", "specialists")
@@ -16,6 +17,7 @@ def estimate(
     pilot_repeats: int,
     artifacts: int,
     repeats: int,
+    context: bool = False,
 ) -> dict:
     if min(pilot_repeats, artifacts, repeats) < 1:
         raise ValueError("artifact and repeat counts must be positive")
@@ -26,8 +28,11 @@ def estimate(
     expected = len(labels) * pilot_repeats
     stats = {}
     total = Decimal(0)
-    for arm in ARMS:
+    arms = CONTEXT_ARMS if context else ARMS
+    for arm in arms:
         rows = [a for a in attempts if a.arm == arm]
+        if any(a.error and a.error.startswith("BillingError:") for a in rows):
+            raise ValueError(f"{arm}: unresolved billing error")
         keys = {(a.sample_id, a.repeat) for a in rows}
         if (
             len(keys) != expected
@@ -59,7 +64,7 @@ def estimate(
         "pilot": stats,
         "proposed_artifacts": artifacts,
         "proposed_repeats": repeats,
-        "projected_attempts": artifacts * repeats * len(ARMS),
+        "projected_attempts": artifacts * repeats * len(arms),
         "estimated_usd_before_contingency": float(
             total * artifacts * repeats / expected
         ),

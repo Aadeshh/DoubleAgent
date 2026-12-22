@@ -38,7 +38,7 @@ code{font:12px/1.5 var(--font-mono,monospace);overflow-wrap:anywhere}
 <main>
 <nav aria-label="Highlight a decision">
 <button>1 · Label review</button><button>2 · Hidden IDs</button>
-<button>3 · Evidence today</button><button>4 · Proposed flow</button>
+<button>3 · Original flow</button><button>4 · Matched tools</button>
 </nav>
 <div class="line"><span class="key" id="status"></span><span class="tag">◆ Affected step</span></div>
 <div id="flow"></div>
@@ -56,8 +56,8 @@ const decisions=[
  'A quote can prove that a compiler ran without proving malicious intent. Specialists filter unsupported quotes before judgment. The single agent can also request extra observations. Either difference could affect the score.',
  'agents/single.py · agents/specialists.py → eval/harness.py'],
  ['var(--green,#087c63)','What would this experiment measure?',
- 'Both paths would filter citations before independent judgments. This isolates one collector versus two specialists. The generalist now has a separate judge, so keep the original single agent as an end-to-end reference.',
- 'Proposal only · See ARCHITECTURE.md and STUDY.md']
+ 'Each side gets 12 tool-enabled turns in total. The judge shares its side’s spending allowance. The optional specialists_checked control withholds the observation counts. Compare the original single agent separately.',
+ 'agents/collectors.py · runtime.py · eval/metrics.py']
 ]
 function node(title,detail,hot=false){
  return '<div class="node'+(hot?' hot':'')+'"><b>'+title+'</b><small>'+detail+'</small></div>'
@@ -67,14 +67,14 @@ const fork=(join=false)=>'<svg class="wire" aria-hidden="true" viewBox="0 0 100 
  (join?'M25 0V12H75V0M50 12V27':'M50 0V12H25V27M50 12H75V27')+
  '" fill="none" stroke="currentColor" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>'
 function show(i){
- const [tone,title,detail,where]=decisions[i], proposed=i===3
+ const [tone,title,detail,where]=decisions[i], matched=i===3
  document.querySelector('main').style.setProperty('--tone',tone)
  document.querySelectorAll('button').forEach((b,j)=>b.setAttribute('aria-pressed',i===j))
- document.querySelector('#status').textContent=proposed?'Proposed · collection study':'Implemented · two benchmark arms'
- const rows=proposed?[
-   [['Generalist','Source + trace'],['Two specialists','Source and trace in parallel']],
+ document.querySelector('#status').textContent=matched?'Experimental · matched tools':'Implemented · two benchmark arms'
+ const rows=matched?[
+   [['One generalist','12 tool turns'],['Two specialists','6 tool turns each']],
    [['Check citations','Keep verified quotes'],['Check citations','Keep verified quotes']],
-   [['Judge A','Generalist evidence only'],['Judge B','Specialist evidence only']]
+   [['Judge A','Checked quotes + report counts'],['Judge B','Checked quotes + report counts']]
  ]:[
    [['Single agent','Source + trace'],['Two specialists','Source and trace in parallel']],
    [['Optional follow-up','Can request another run'],['Check citations','Discard unsupported quotes']],
@@ -85,16 +85,16 @@ function show(i){
    '<div class="arrow" style="font-size:12px">↓ Operator selects the reviewed split</div>'+
    node('Evaluation harness','Retains the true label for scoring · schedules both methods',i===0)+down+
    node('Shared initial report','Real sandbox observations or recorded fixtures')+down+
-   node('Agent prompts + MCP tools',proposed?'Same allowance per arm · no follow-ups':'Each attempt uses the alias “current” for its sample',i===1||proposed)+
-   fork()+'<div class="pair lanes"><div class="label">A · '+(proposed?'Generalist':'Single agent')+'</div><div class="label">B · Specialists</div>'+
-   rows.map((row,r)=>row.map(([a,b],c)=>node(a,b,proposed?(r!==0||c===0):i===2&&r===1)).join('')).join(down+down)+
+   node('Agent prompts + MCP tools',matched?'Same model and 4 read-only tools per collector · no extra runs':'Each attempt uses the alias “current” for its sample',i===1||matched)+
+   fork()+'<div class="pair lanes"><div class="label">A · '+(matched?'Generalist':'Single agent')+'</div><div class="label">B · Specialists</div>'+
+   rows.map((row,r)=>row.map(([a,b],c)=>node(a,b,matched?(r!==0||c===0):i===2&&r===1)).join('')).join(down+down)+
    '</div>'+fork(true)+
-   node('Check final quotes and apply hard rules','Score each verdict separately against the private label',i===0||i===2)+down+
-   node('Paired results','Two attempt records per sample per repeat · outcomes, citations and cost')
+   node('Save AI verdict → apply canary rule → save final verdict','Shells and network attempts alone never force a verdict',i===0||i===2)+down+
+   node('Compare both scores · rule_impact.csv','Count corrections and regressions on the same attempts',matched)
  document.querySelector('#explain').innerHTML='<b>'+title+'</b><p>'+detail+'</p><code>'+where+'</code>'
 }
 document.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>show(i))
-show(2)
+show(3)
 </script>
 </body>
 </html>

@@ -189,6 +189,46 @@ def test_invalid_output_is_invalid_not_safe(tmp_path):
     assert Attempt.model_validate_json(saved.read_text()).outcome == "invalid"
 
 
+def test_context_requires_reserves_before_model_calls(tmp_path):
+    arm = Answers()
+    arms = ["generalist_context", "specialists_context"]
+    functions = dict.fromkeys(arms, arm)
+    with pytest.raises(ValueError, match="attempt-budget"):
+        run(tmp_path, arms, functions)
+    with pytest.raises(ValueError, match="allowances exceed"):
+        run(
+            tmp_path,
+            arms,
+            functions,
+            make_runtime=lambda: Runtime(attempt_usd=1, request_reserve_usd=0.1),
+        )
+    assert not arm.calls
+
+
+def test_billing_uncertainty_stops_new_attempts_and_resume(tmp_path):
+    calls = []
+
+    async def uncertain(sample, report, sandbox, runtime):
+        calls.append(sample.id)
+        runtime.billing_error = "unknown charge"
+        return verdict()
+
+    def start():
+        run(
+            tmp_path,
+            ["generalist_context"],
+            {"generalist_context": uncertain},
+            concurrency=1,
+            make_runtime=lambda: Runtime(attempt_usd=0.1, request_reserve_usd=0.01),
+        )
+
+    with pytest.raises(harness.BudgetGuardStop, match="unknown charge"):
+        start()
+    with pytest.raises(ValueError, match="reconcile"):
+        start()
+    assert len(calls) == 1
+
+
 def test_budget_exhausted_is_error_and_harness_continues(tmp_path):
     """Review Focus 3: one attempt running out of budget does not stop the others."""
 

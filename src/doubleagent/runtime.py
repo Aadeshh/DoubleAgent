@@ -22,12 +22,14 @@ them with `Runtime.invoke`; anything else bypasses the limits and accounting.
 import asyncio
 import functools
 import json
+import math
 import os
 import threading
 import time
 import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -103,7 +105,22 @@ class Runtime:
         request_limit: int = 30,
         followup_run_limit: int = 2,
         deadline_seconds: float = 600,
+        *,
+        attempt_usd: float | None = None,
+        request_reserve_usd: float | None = None,
     ) -> None:
+        if (attempt_usd is not None or request_reserve_usd is not None) and (
+            attempt_usd is None
+            or request_reserve_usd is None
+            or not 0 < request_reserve_usd <= attempt_usd
+            or not math.isfinite(attempt_usd)
+        ):
+            raise ValueError("require finite 0 < request reserve <= attempt budget")
+        self.attempt_usd = attempt_usd
+        self.request_reserve_usd = request_reserve_usd
+        self._pending = 0
+        self._billed = Decimal(0)
+        self.billing_error: str | None = None
         self.request_limit = request_limit
         self.followup_run_limit = followup_run_limit
         self.deadline_seconds = deadline_seconds
@@ -125,6 +142,13 @@ class Runtime:
     def models_used(self) -> frozenset[str]:
         """OpenRouter model ids this runtime built; persist with each verdict."""
         return frozenset(self._models_used)
+
+    def unsettled_cost(self) -> bool:
+        """A cancelled or interrupted provider call may still have been billed."""
+        with self._lock:
+            return self.attempt_usd is not None and bool(
+                self._models_used and self._pending
+            )
 
     def reserve_followup_run(self) -> None:
         """Claim one follow-up run; BudgetExhausted past `followup_run_limit`."""
@@ -149,17 +173,24 @@ class Runtime:
 
     def _count_request(self, event: BeforeModelCallEvent) -> None:
         with self._lock:
+            if self.attempt_usd is not None and self.request_reserve_usd is not None:
+                reserved = (self._pending + 1) * Decimal(str(self.request_reserve_usd))
+                if self._billed + reserved > Decimal(str(self.attempt_usd)):
+                    self._exhausted = (
+                        self._exhausted or "attempt budget cannot reserve next request"
+                    )
             if not self._exhausted and self._requests >= self.request_limit:
                 self._exhausted = f"request limit {self.request_limit} reached"
             if self._exhausted:
                 raise BudgetExhausted(self._exhausted)
             self._requests += 1
+            self._pending += 1
 
     async def _record_usage(self, response: httpx.Response) -> None:
         """Add a response's tokens and cost (JSON or Responses SSE stream).
 
-        Never raises: an error status or odd body must not break the SDK's
-        request/retry flow, so it simply adds nothing.
+        A guarded run stops on an unknown charge. Unguarded baselines retain
+        their original best-effort accounting and retry policy.
         """
         if response.status_code >= 400:
             return
@@ -182,10 +213,28 @@ class Runtime:
             usage = completed.get("usage") or {}
             tokens_in = int(usage.get("input_tokens") or 0)
             tokens_out = int(usage.get("output_tokens") or 0)
-            cost = float(usage.get("cost") or 0)
-        except ValueError, TypeError, AttributeError:
+            amount = usage.get("cost")
+            if self.attempt_usd is not None and (
+                amount is None or isinstance(amount, bool) or amount == ""
+            ):
+                raise ValueError("missing cost")
+            cost = float(amount or 0)
+            if not math.isfinite(cost) or cost < 0:
+                raise ValueError("invalid cost")
+        except ValueError, TypeError, AttributeError, OverflowError:
+            if self.attempt_usd is not None:
+                with self._lock:
+                    self.billing_error = self._exhausted = (
+                        "missing or invalid provider usage cost"
+                    )
             return
         with self._lock:
+            self._pending = max(0, self._pending - 1)
+            self._billed += Decimal(str(cost))
+            if self.request_reserve_usd is not None and cost > self.request_reserve_usd:
+                self.billing_error = self._exhausted = (
+                    "provider charge exceeded request reserve"
+                )
             self._input_tokens += tokens_in
             self._output_tokens += tokens_out
             self._cost_usd += cost
@@ -201,7 +250,7 @@ class Runtime:
         return OpenRouterModel(
             client_class=_UsageHookedClient,
             client_args={
-                "max_retries": HTTP_RETRIES,
+                "max_retries": 0 if self.attempt_usd is not None else HTTP_RETRIES,
                 "timeout": HTTP_TIMEOUT_SECONDS,
                 "usage_hook": self._record_usage,
             },

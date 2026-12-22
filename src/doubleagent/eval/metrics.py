@@ -36,6 +36,8 @@ ARM_ORDER = (
     "pipeline",
     "specialists",
     "followups",
+    "generalist_context",
+    "specialists_context",
 )
 BUCKETS = (
     "sandbox_no_trigger",
@@ -342,6 +344,65 @@ def load_attempts(split: str, runs_dir: Path = Path("runs")) -> list[Attempt]:
     return [Attempt.model_validate_json(p.read_text()) for p in paths]
 
 
+def rule_impact(attempts: Iterable[Attempt]) -> pl.DataFrame:
+    """Score the same AI attempts twice. Keep missing verdicts in the denominator."""
+    by_arm: dict[str, list[Attempt]] = defaultdict(list)
+    for a in attempts:
+        if a.arm in LLM_ARMS:
+            by_arm[a.arm].append(a)
+    rows = []
+    for arm in sorted(by_arm, key=_arm_key):
+        group = by_arm[arm]
+        changed = [
+            a
+            for a in group
+            if a.label_raw is not None
+            and a.label_final is not None
+            and a.label_raw != a.label_final
+        ]
+        for stage in ("raw", "final"):
+            scored = []
+            for a in group:
+                label = a.label_raw if stage == "raw" else a.label_final
+                result = a.outcome
+                if label is not None:
+                    result = "correct" if a.label_true == label else "incorrect"
+                scored.append(
+                    a.model_copy(update={"label_final": label, "outcome": result})
+                )
+            stats = _arm_row(arm, scored, None, [])
+            rows.append(
+                {
+                    **{key: stats[key] for key in _IMPACT_SCHEMA if key in stats},
+                    "stage": stage,
+                    "no_verdict": sum(a.label_final is None for a in scored),
+                    "corrections": sum(a.label_final == a.label_true for a in changed),
+                    "regressions": sum(a.label_raw == a.label_true for a in changed),
+                }
+            )
+    return pl.DataFrame(rows, schema=_IMPACT_SCHEMA, orient="row")
+
+
+_IMPACT_SCHEMA = {
+    "arm": pl.String,
+    "stage": pl.String,
+    **{
+        k: pl.Int64
+        for k in (
+            "attempts",
+            "no_verdict",
+            "tp",
+            "fp",
+            "fn",
+            "tn",
+            "corrections",
+            "regressions",
+        )
+    },
+    **{k: pl.Float64 for k in ("accuracy", "precision", "recall", "f1")},
+}
+
+
 def report(
     split: str,
     *,
@@ -360,6 +421,7 @@ def report(
     arms = summary["arm"].to_list()
     tables = {
         "summary": summary,
+        "rule_impact": rule_impact(attempts),
         "pairwise": pairwise(attempts, arms),
     }
     if reports is not None:

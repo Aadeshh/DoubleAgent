@@ -1,7 +1,9 @@
 import asyncio
 import dataclasses
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import httpx
 import llm_compat
@@ -25,6 +27,57 @@ VERDICT = {
     "findings": [],
     "explanation": "nothing suspicious",
 }
+
+
+def test_two_workers_cannot_spend_one_reservation():
+    rt = Runtime(attempt_usd=0.05, request_reserve_usd=0.05)
+    barrier = Barrier(2)
+
+    def reserve():
+        barrier.wait(timeout=5)
+        try:
+            rt._count_request(None)  # ty: ignore[invalid-argument-type]
+        except BudgetExhausted:
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        calls = [pool.submit(reserve) for _ in range(2)]
+        assert sum(f.result() for f in calls) == 1
+    assert rt.usage().requests == 1
+
+
+def test_shared_reservations_cover_parallel_calls_and_settle():
+    rt = Runtime(attempt_usd=0.10, request_reserve_usd=0.05)
+    rt._count_request(None)  # ty: ignore[invalid-argument-type]
+    rt._count_request(None)  # ty: ignore[invalid-argument-type]
+    for amount in (0.02, 0.03):
+        asyncio.run(
+            rt._record_usage(httpx.Response(200, json={"usage": {"cost": amount}}))
+        )
+    rt._count_request(None)  # ty: ignore[invalid-argument-type]
+    with pytest.raises(BudgetExhausted, match="cannot reserve"):
+        rt._count_request(None)  # ty: ignore[invalid-argument-type]
+    assert rt.usage().requests == 3
+    assert rt.usage().cost_usd == pytest.approx(0.05)
+
+
+@pytest.mark.parametrize("usage", [{}, {"cost": 0.06}, {"cost": -1}, {"cost": "NaN"}])
+def test_guarded_usage_stops_on_unknown_or_excess_charge(usage):
+    rt = Runtime(attempt_usd=0.20, request_reserve_usd=0.05)
+    asyncio.run(rt._record_usage(httpx.Response(200, json={"usage": usage})))
+    assert rt.billing_error
+    with pytest.raises(BudgetExhausted):
+        rt._count_request(None)  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize(
+    ("cap", "reserve"),
+    [(0, 0.01), (0.05, None), (None, 0.01), (0.01, 0.02), (float("inf"), 1)],
+)
+def test_invalid_allowance_is_rejected(cap, reserve):
+    with pytest.raises(ValueError):
+        Runtime(attempt_usd=cap, request_reserve_usd=reserve)
 
 
 @tool

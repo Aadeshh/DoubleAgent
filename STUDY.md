@@ -62,22 +62,24 @@ Audit output contains local paths and needs review before release.
 **Question.** With equal inference allowances, does specialization improve
 artifact classification over a single agent with the same evidence and tools?
 
-The existing arms are historical baselines. Before the pilot, implement and
-test a matched mode. Freeze the following controls for both arms.
+Keep `single_agent` as the end-to-end reference with its original tools and decision flow. For a controlled test of evidence collection, compare `generalist_context` and `specialists_context`. Both use a separate judge. Their difference cannot by itself establish that multiple agents outperform one end-to-end agent. Report the two questions separately.
 
-| Control | Proposed setting | Verification before the pilot |
-|---|---|---|
-| Model | One pinned OpenRouter model, provider and decoding configuration for every role | Compare resolved model settings and recorded usage |
-| Inputs | Same initial report, package metadata, ID alias and source access | Compare input digests and tool inventory across arms |
-| Tools | Trace search and source inspection only, zero extra runs | Remove the single agent's follow-up tool in matched mode. Assert neither side can request another run |
-| Evidence | Same citation checks before the final decision and same hard-rule policy | Add an equivalent verification step for the single agent. Test rejected citations on both paths |
-| Resources | Equal per-artifact, per-repeat inference ceiling, deadline and request limit | Aggregate all specialists, judge calls and retries against the same allowance as the single agent |
+| Control | Implementation |
+|---|---|
+| Model | Same large model setting, provider and decoding configuration across roles. Pin the model before the pilot. |
+| Inputs | Identical initial report, metadata, alias and source access. Role instructions differ. |
+| Tools | Each collector can search traces, list files, read files and search source. No follow-up tool. Judges only return verdicts. |
+| Collection | One collector gets 12 tool-enabled turns and 20 model turns. Two specialists each get 6 and 10. Unused turns do not transfer. Individual tool-call counts can differ. |
+| Decision | Same citation filter, bounded observations and judge prompt. Independent conversations, three judge turns per arm. |
+| Limits | One runtime per attempt, including its judge and summaries. Default 30 requests and 600 seconds across the entire attempt. |
 
-The current single agent receives a follow-up tool and its citations are checked
-after the verdict. Specialists filter analyst citations before judgment. The
-existing invocation-wide cost projection cannot enforce a per-attempt dollar
-ceiling. Do not describe a run as matched until these differences are addressed.
-Record residual differences in prompts, role routing and information flow.
+Use `specialists_checked` as an optional control for `specialists_context`. Only the observation summary is withheld. The summary contains counts and flags for shell processes, network events, sensitive reads, co-occurrence, failed phases, trace length and truncation. It does not include raw output. Neither flagging a shell nor observing reads and network activity together establishes malicious intent.
+
+### Spending safeguards
+
+The three experimental methods require both `--attempt-budget` and `--request-reserve` in USD. Before any model call, the harness checks that all new allowances fit the invocation's `--budget`. Each runtime reserves funds under a lock for concurrent calls and replaces reservations with reported charges. Guarded clients disable automatic HTTP retries. The judge shares the same allowance. A depleted allowance ends that attempt.
+
+Choose the reserve from a verified upper bound on a request's price, including input and output. These are local safeguards. A provider can charge more than reserved before a response arrives. Excess, unknown or unsettled charges halt new attempts and block automatic resume until reconciled. In-flight calls may still finish. Reconcile with provider billing, preserve the affected directory and use a fresh reviewed run directory if needed. Check an independent provider limit before live work. No live pricing or enforcement has been verified here.
 
 ## Pilot and sizing
 
@@ -96,13 +98,15 @@ uv run --offline doubleagent eval estimate --runs-dir runs/pilot --manifest-dir 
 
 The manifest directory must contain the exact pilot `dev.json`. The estimator
 checks its digest against `dev/experiment.json` under the run directory and
-requires one record per artifact, arm and pilot repeat. It uses only
-`single_agent` and `specialists`. Confirm their settings manually. The estimate
+requires one record per artifact, arm and pilot repeat. The default pair is
+`single_agent` and `specialists`. Add `--context` for the experimental collector pair. Confirm settings manually. The estimate
 is artifacts × repeats × the sum of both arms' observed mean attempt costs.
 It excludes contingency and assumes a similar case mix. It grants no spending
 authority. Reduce the proposed size before freezing if it exceeds the allocation.
 
 ## Scoring proposal
+
+Use `rule_impact.csv` from `eval report` for a descriptive comparison of raw AI and final rule-adjusted scores. Corrections and regressions describe the transition for each arm and repeat on both rows. Do not sum them across stages. Existing summary conventions count failed malicious attempts as misses. The decision-only metrics below are the proposed study analysis.
 
 - Primary endpoint is the paired difference in correct-decision rates,
   specialists minus single agent. For each artifact average each arm's correctness

@@ -1,6 +1,6 @@
 # DoubleAgent architecture
 
-The benchmark compares six detection methods on the same labeled artifacts. Open the [interactive comparison map](docs/architecture.html) in a browser from the checkout to trace one sample through two of those methods. The offline demo uses reduced observations and simulated answers. See the [threat model](THREAT_MODEL.md) before working with real artifacts.
+The benchmark preserves six original methods and adds three experimental methods on the same labeled artifacts. Open the [interactive comparison map](docs/architecture.html) in a browser from the checkout to trace one sample through two of those methods. The offline demo uses reduced observations and simulated answers. See the [threat model](THREAT_MODEL.md) before working with real artifacts.
 
 ```mermaid
 flowchart TD
@@ -78,9 +78,9 @@ flowchart TD
 
 The [single agent](src/doubleagent/agents/single.py) can request another run. The standard [specialists](src/doubleagent/agents/specialists.py) cannot. The separate `followups` method is outside this diagram. Final validation counts supported quotes. Rejected quotes alone do not revise a verdict. Hard rules can independently override it.
 
-## Proposed comparison for the next study
+## Controlled comparison of evidence collection
 
-**Design proposal only.** Use a common decision stage for a controlled comparison of evidence collection. Keep the original single agent as an end-to-end reference. A generalist collector followed by a judge is a two-stage system. Describe its result as a comparison of collection strategies. It cannot by itself establish whether multiple agents outperform one end-to-end agent.
+The [experimental collectors](src/doubleagent/agents/collectors.py) share a decision stage. The original single agent remains the end-to-end reference. A generalist collector followed by a judge is a two-stage system. Describe its result as a comparison of collection strategies. It cannot by itself establish whether multiple agents outperform one end-to-end agent.
 
 ```mermaid
 flowchart TD
@@ -92,10 +92,13 @@ flowchart TD
     G --> V[Same citation policy per arm]
     U --> V
     V --> J[Same judge prompt in independent sessions]
+    R[Bounded behavior counts] --> J
     J --> S[Same scoring rules per arm]
-    S --> M[Compare paired outcomes and actual costs]
-    classDef proposed fill:#d1f5e9,stroke:#08775c,color:#053b2d
-    class G,V,J proposed
+    S --> M[Score raw and final decisions separately]
+    classDef experimental fill:#d1f5e9,stroke:#08775c,color:#053b2d
+    class G,V,J,R experimental
 ```
 
-Give each arm its own budget and evidence store. The shared boxes mean shared code, never pooled findings. Disable follow-ups for both. Charge the judge to the same arm as its collectors. This reduces differences in evidence filtering and judgment at the cost of an extra call for the generalist. Compare with the [study draft](STUDY.md) before selecting the primary question. The current spending projection does not enforce equal per-attempt ceilings.
+Shared boxes mean shared code. Each arm has independent findings, a separate judge session and its own allowance. Every collector receives the same four read-only tools and initial input. Specialization comes from instructions. No collector can rerun the sample. A generalist gets 12 tool-enabled turns, while each of two specialists gets six. A turn may include multiple tool calls.
+
+The optional `specialists_checked` control withholds the behavior counts. Neither counts nor co-occurrence force a verdict. The initial canary rule still applies after the model answers. The [study protocol](STUDY.md) describes the spending safeguards and remaining limitations.

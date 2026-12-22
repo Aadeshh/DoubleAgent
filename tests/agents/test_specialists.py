@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from fakes import RoleModel, default_run_id, findings, upload_line
 
+from doubleagent.agents import collectors
 from doubleagent.agents.graph import ANALYST_REQUESTS, ANALYST_TURNS
 from doubleagent.agents.prompts import (
     CODE_ANALYST,
@@ -103,6 +104,77 @@ def test_invalid_findings_never_reach_investigator():
     [investigator] = model.calls[INVESTIGATOR]
     assert "evil.example" not in investigator
     assert "index.js reads the credentials file" in investigator
+
+
+def test_context_arms_match_permissions_inputs_and_prejudgment_checks():
+    sample, sandbox = load("npm/npm-stealer")
+    report = report_for(sample, sandbox)
+    seen = []
+
+    class Spy(RoleModel):
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            tools = {spec["name"] for spec in tool_specs or []}
+            if system_prompt == collectors.CONTEXT_JUDGE:
+                assert tools == {"Verdict"}
+            else:
+                assert tools == {
+                    "Findings",
+                    "search_trace",
+                    "list_files",
+                    "read_file",
+                    "search_source",
+                }
+                seen.append(messages)
+            async for event in super().stream(
+                messages, tool_specs, system_prompt, **kwargs
+            ):
+                yield event
+
+    judges = []
+    for arm, replies in [
+        (
+            collectors.run_generalist,
+            {collectors.GENERAL: [findings(TRACE_FINDING, FAKE_FINDING)]},
+        ),
+        (
+            collectors.run_specialists,
+            {
+                collectors.TRACE: [findings(TRACE_FINDING)],
+                collectors.CODE: [findings(FAKE_FINDING)],
+            },
+        ),
+    ]:
+        model = Spy(
+            {
+                **replies,
+                collectors.CONTEXT_JUDGE: [{"name": "Verdict", "input": VERDICT}],
+            }
+        )
+        runtime = Runtime()
+        result = asyncio.run(arm(sample, report, sandbox, runtime, model=model))
+        assert result.label == "Malicious"
+        assert runtime.usage().requests == len(replies) + 1
+        assert runtime.usage().followup_runs == 0
+        [judge] = model.calls[collectors.CONTEXT_JUDGE]
+        assert "reads the fake AWS credentials" in judge and "evil.example" not in judge
+        assert "sensitive_read_count" in judge and "payload_head" not in judge
+        assert sample.id not in judge
+        judges.append(judge)
+    assert judges[0] == judges[1]
+    assert len(seen) == 3 and seen[0] == seen[1] == seen[2]
+    control = Spy(
+        {
+            collectors.TRACE: [findings(TRACE_FINDING)],
+            collectors.CODE: [findings(FAKE_FINDING)],
+            collectors.CONTEXT_JUDGE: [{"name": "Verdict", "input": VERDICT}],
+        }
+    )
+    asyncio.run(
+        collectors.run_checked_only(sample, report, sandbox, Runtime(), model=control)
+    )
+    [prompt] = control.calls[collectors.CONTEXT_JUDGE]
+    assert "Observations: withheld" in prompt and "sensitive_read_count" not in prompt
+    assert "reads the fake AWS credentials" in prompt and "evil.example" not in prompt
 
 
 def test_a_line_range_ref_is_checked_from_its_first_line():

@@ -124,6 +124,8 @@ def bind(
             },
             "provider": runtime.OPENROUTER_PROVIDER,
             "requests": limits.request_limit,
+            "attempt_usd": limits.attempt_usd,
+            "request_reserve_usd": limits.request_reserve_usd,
             "followups": limits.followup_run_limit,
             "seconds": limits.deadline_seconds,
             "hash_seed": os.getenv("PYTHONHASHSEED"),
