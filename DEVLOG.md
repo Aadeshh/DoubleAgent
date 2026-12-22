@@ -859,3 +859,8 @@ Four review rounds over the whole PR; each finding fixed with a test.
 - Python 3.14.11 on Windows. uv run --offline --locked doubleagent demo passed. Ruff lint and format passed. ty passed for Windows and Linux targets.
 - With PYTHONHASHSEED=0, pytest -q -m "not live and not podman" tests had 478 passes, 9 failures, 2 skips and 58 deselections. Failures involved Windows symlink privileges (4), Unix command execution (2), CRLF, archive link handling and process cleanup. Recheck on Linux. No failures were hidden with new skips.
 - Focused rerun with the same marker on tests/test_decision.py tests/test_schemas.py tests/agents tests/eval/test_harness.py tests/eval/test_metrics.py tests/site tests/sandbox/test_isolation_gate.py had 181 passes and 12 deselections. No paid requests, live samples or deployments.
+
+## 2026-12-22 - Holdout audit (#4)
+
+- Added a read-only data audit for candidate manifest counts, digests and overlap with prior datasets. Explicit family assignments are optional for preliminary checks and must cover every input when supplied.
+- 38 dataset, harness and decision tests passed with Python 3.14. Ruff and ty passed. Only fixture metadata was used. No study artifacts were collected or frozen.

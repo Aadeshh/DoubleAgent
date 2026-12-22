@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import json
 import os
 import subprocess
 from contextlib import ExitStack
@@ -72,6 +73,10 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     data = sub.add_parser("data").add_subparsers(dest="data_cmd", required=True)
+    audit = data.add_parser("audit", help="check a candidate test manifest for overlap")
+    audit.add_argument("candidate", type=Path)
+    audit.add_argument("--against", type=Path, nargs="+", required=True)
+    audit.add_argument("--families", type=Path, help="JSON mapping SHA-256 to family")
     select = data.add_parser(
         "select", help="choose DataDog samples into dev.json and test.json"
     )
@@ -222,6 +227,17 @@ def _sizes(text: str) -> dict[str, int]:
 def _data(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     from doubleagent.eval import dataset, select
 
+    if args.data_cmd == "audit":
+        from doubleagent.eval.audit import audit
+
+        try:
+            result = audit(args.candidate, args.against, args.families)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(result, indent=2, sort_keys=True))
+        if result["conflicts"]:
+            raise SystemExit(1)
+        return
     if args.data_cmd == "build":
         _data_build(parser, args)
         return

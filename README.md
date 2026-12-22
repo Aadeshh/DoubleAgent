@@ -30,6 +30,24 @@ requested phases with no such gaps or alerts. Historical benchmark labels remain
 
 See the [architecture](ARCHITECTURE.md) and [threat model](THREAT_MODEL.md).
 
+## Check a proposed holdout
+
+With locally prepared manifests, compare a candidate test split against previous
+datasets before freezing it. This example uses illustrative paths.
+
+```sh
+uv run --offline doubleagent data audit candidate/test.json --against dev.json pilot.json historical/test.json --families families.json
+```
+
+The audit reads metadata only. It reports label counts, input digests and overlaps
+by ID, artifact SHA-256, package name across versions and reviewed family. It checks
+within the candidate and against each reference. Exit codes are 0 for no detected
+conflicts, 1 for overlap and 2 for invalid input.
+
+The family file maps each lowercase artifact SHA-256 to a reviewed family ID across
+all inputs. Omitting it gives a preliminary check only. The audit cannot infer
+unknown forks or establish label quality. It never changes or freezes a split.
+
 ## Resuming evaluations
 
 Use the same `--runs-dir` for `eval run` and `eval report`. Each split stores an
