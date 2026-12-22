@@ -7,6 +7,37 @@ against single-agent, rules-only and GuardDog baselines.
 Case files: https://joe2k.github.io/DoubleAgent/ (five packages through every method, step by step, plus every
 test sample's result). Rebuilt with `site/casefiles.py`.
 
+## Try the offline demo
+
+With uv and Python 3.14, run these commands from the checkout.
+
+```sh
+uv sync --locked --python 3.14
+uv run --offline doubleagent demo
+```
+
+After setup the demo needs no network, API keys, Podman or sample code. It replays
+two reduced npm fixture recordings and one synthetic control with simulated model
+answers. Inspect `runs/demo.json` or pass `--output PATH` for the full demo report.
+These examples do not contribute to benchmark scores.
+
+The scanner policy keeps coverage separate from model confidence. A canary at the
+simulated network sink yields **Malicious** even if execution was partial. A file
+canary or a model alert alone yields **Suspicious**. Missing phases, failures,
+timeouts, truncated observations, an empty trace or a missing verdict otherwise
+yield **Inconclusive**. **No malicious behavior observed** applies only to completed
+requested phases with no such gaps or alerts. Historical benchmark labels remain binary.
+
+See the [architecture](ARCHITECTURE.md) and [threat model](THREAT_MODEL.md).
+
+## Resuming evaluations
+
+Use the same `--runs-dir` for `eval run` and `eval report`. Each split stores an
+`experiment.json` fingerprint and an invocation log. Resume with matching inputs
+to reuse completed attempts. Choose a fresh directory after configuration changes
+or for a new run alongside legacy results. Legacy directories remain readable by
+`eval report` and cannot be resumed automatically.
+
 ## Setup
 
 - Sandbox work needs an arm64 Linux VM with rootless podman. Agents and eval work fine on macOS using the fake sandbox.

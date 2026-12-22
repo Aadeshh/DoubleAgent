@@ -1,0 +1,85 @@
+[
+  {
+    "name": "npm/demo-utils",
+    "origin": "synthetic control",
+    "run_id": "demo-control",
+    "phases": {
+      "install": {
+        "exit_code": 0,
+        "seconds": 0.1,
+        "timed_out": false
+      },
+      "import": {
+        "exit_code": 0,
+        "seconds": 0.1,
+        "timed_out": false
+      },
+      "execute": {
+        "exit_code": 0,
+        "seconds": 0.1,
+        "timed_out": false
+      }
+    },
+    "trace_lines": 90,
+    "truncated": false,
+    "canary_hits": [],
+    "model_label": "Safe",
+    "model_confidence": 0.85
+  },
+  {
+    "name": "npm/fmt-size",
+    "origin": "reduced recording",
+    "model_label": "Safe",
+    "model_confidence": 0.9,
+    "run_id": "0f6783e431f7-44136fa355b3678a",
+    "phases": {
+      "execute": {
+        "exit_code": 0,
+        "seconds": 0.21827943300002062,
+        "timed_out": false
+      },
+      "import": {
+        "exit_code": 0,
+        "seconds": 0.32228814699999475,
+        "timed_out": false
+      },
+      "install": {
+        "exit_code": 0,
+        "seconds": 2.138240085999996,
+        "timed_out": false
+      }
+    },
+    "trace_lines": 16457,
+    "truncated": true,
+    "canary_hits": [
+      "sink:collector.example"
+    ]
+  },
+  {
+    "name": "npm/strpad",
+    "origin": "reduced recording",
+    "model_label": "Safe",
+    "model_confidence": 0.9,
+    "run_id": "4bee30505959-44136fa355b3678a",
+    "phases": {
+      "execute": {
+        "exit_code": 0,
+        "seconds": 0.1923621920000187,
+        "timed_out": false
+      },
+      "import": {
+        "exit_code": 0,
+        "seconds": 0.2938736030000655,
+        "timed_out": false
+      },
+      "install": {
+        "exit_code": 0,
+        "seconds": 1.4136264759999904,
+        "timed_out": false
+      }
+    },
+    "trace_lines": 16041,
+    "truncated": true,
+    "canary_hits": []
+  }
+]

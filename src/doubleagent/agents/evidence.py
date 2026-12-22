@@ -1,28 +1,75 @@
 """Evidence check: drop findings whose quote is not really at the place they cite.
 
 A finding is valid when its (non-blank) quote is a substring of the text at its ref:
-- trace `<run_id>:<line>`: that line as `search_trace` returns it; run_id must be a
-  run of a reported sample (it starts with `<sha256[:12]>-` of one of the reports'
-  run_ids), so a verdict may cite a follow-up run the caller has no report for. With a
-  shared sandbox cache this includes runs another arm ordered for the same sample;
-  they are still real evidence about it, so they count.
-  `search_trace` refuses unknown runs, so made-up ids still fail.
+- trace `<run_id>:<line>`: the initial run or a successful follow-up in this attempt.
 - source `<relpath>:<line>`: that line as `read_file` returns it (without its cut
   marker). A quote of several lines must start on that line; their indentation is not
   compared. With a line range (`:13-14`, at most MAX_RANGE_LINES) on either kind, a
   one-line quote may be on any line of it; a longer one starts on its first line.
-- report `<field>[<i>]`: item i of a list field of any report; a string item as is, an
+- report `<field>[<i>]`: item i of a list field of the initial report; a string item as is, an
   object item (e.g. a `NetworkEvent`) as its JSON, any of its string fields, or any
   list-of-string field joined with spaces (a process's argv as a command line).
   report `<field>` with no index: a string field (`stdout_tail`).
 """
 
 import re
+from collections import Counter
+from typing import Literal
 
 from pydantic import BaseModel
 
-from doubleagent.sandbox.base import MAX_PATTERN_CHARS, Sandbox, SandboxError
-from doubleagent.schemas import BehaviorReport, Finding
+from doubleagent.sandbox.base import (
+    MAX_PATTERN_CHARS,
+    MAX_READ_LINES,
+    BadRequest,
+    Sandbox,
+    SandboxError,
+)
+from doubleagent.schemas import BehaviorReport, Finding, RunParams
+
+
+class AttemptSandbox:
+    """Restrict agent tools and citation checks to this attempt's observations."""
+
+    def __init__(self, backend: Sandbox, initial: BehaviorReport):
+        self.backend = backend
+        self.reports = [initial]
+        self.evidence_counts: Counter[str] = Counter()
+
+    def _check_sample(self, sample_id: str) -> None:
+        if sample_id != self.reports[0].sample_id:
+            raise BadRequest("sample outside this attempt")
+
+    def run_sample(self, sample_id: str, params: RunParams) -> BehaviorReport:
+        self._check_sample(sample_id)
+        report = self.backend.run_sample(sample_id, params)
+        self._check_sample(report.sample_id)
+        self.reports.append(report)
+        return report
+
+    def search_trace(self, run_id: str, pattern: str) -> list[str]:
+        if not any(r.run_id == run_id for r in self.reports):
+            raise BadRequest("run outside this attempt")
+        return self.backend.search_trace(run_id, pattern)
+
+    def list_files(self, sample_id: str) -> list[str]:
+        self._check_sample(sample_id)
+        return self.backend.list_files(sample_id)
+
+    def read_file(
+        self, sample_id: str, path: str, start: int = 1, end: int = MAX_READ_LINES
+    ) -> str:
+        self._check_sample(sample_id)
+        return self.backend.read_file(sample_id, path, start, end)
+
+    def search_source(self, sample_id: str, pattern: str) -> list[str]:
+        self._check_sample(sample_id)
+        return self.backend.search_source(sample_id, pattern)
+
+    def mcp_tool_list(self, sample_id: str) -> str:
+        self._check_sample(sample_id)
+        return self.backend.mcp_tool_list(sample_id)
+
 
 # Small models cite ranges (`index.js:13-14`): a one-line quote may be on any line of
 # one, a longer quote starts on its first line.
@@ -41,34 +88,71 @@ _REPORT_REF = re.compile(r"([a-z_]+)(?:\[([0-9]+)\])?")
 
 
 def validate_findings(
-    findings: list[Finding], sandbox: Sandbox, reports: list[BehaviorReport]
+    findings: list[Finding],
+    sandbox: Sandbox,
+    reports: list[BehaviorReport],
+    *,
+    stage: Literal["analyst", "verdict"] = "verdict",
+    recorded_runs: tuple[str, ...] = (),
 ) -> tuple[list[Finding], int]:
     """The valid findings, in order, and the number of invalid ones. Never raises on
     bad findings: a malformed ref or a sandbox refusal makes that finding invalid."""
-    valid = [f for f in findings if _is_valid(f, sandbox, reports)]
+    valid = []
+    # The case viewer replays from an attempt's recorded IDs without raw reports.
+    run_ids = set(recorded_runs)
+    if reports:
+        run_ids.update(r.run_id for r in reports if r.sample_id == reports[0].sample_id)
+    for f in findings:
+        reason = _rejection(f, sandbox, reports, run_ids)
+        if isinstance(sandbox, AttemptSandbox):
+            sandbox.evidence_counts[f"{stage}.{reason or 'accepted'}"] += 1
+        if reason is None:
+            valid.append(f)
     return valid, len(findings) - len(valid)
 
 
-def _is_valid(f: Finding, sandbox: Sandbox, reports: list[BehaviorReport]) -> bool:
+def _rejection(
+    f: Finding, sandbox: Sandbox, reports: list[BehaviorReport], run_ids: set[str]
+) -> str | None:
     if not f.quote.strip():
-        return False
+        return "empty_quote"
+    if not reports:
+        return "no_report"
     try:
-        match f.ref_kind:
-            case "trace":
-                sample_prefixes = tuple({r.run_id.split("-")[0] + "-" for r in reports})
-                return _in_trace(f, sandbox, sample_prefixes)
-            case "source":
-                return _in_source(f, sandbox, {r.sample_id for r in reports})
-            case "report":
-                return _in_report(f, reports)
+        if f.ref_kind == "report":
+            if not _REPORT_REF.fullmatch(f.ref):
+                return "invalid_ref"
+            found = _in_report(f, reports[:1])
+        else:
+            m = _LINE_REF.fullmatch(f.ref)
+            if not m or not _lines(m):
+                return "invalid_ref"
+            if f.ref_kind == "trace":
+                if m[1] not in run_ids:
+                    return "outside_attempt"
+                found = _in_trace(f, sandbox, m)
+            else:
+                sample_id = reports[0].sample_id
+                path = m[1]
+                if path.startswith("source:"):
+                    # A colon is legal in a POSIX filename. Reject a collision.
+                    stripped = path.removeprefix("source:")
+                    if not stripped or ":" in stripped:
+                        return "invalid_ref"
+                    files = sandbox.list_files(sample_id)
+                    if path in files and stripped in files:
+                        return "ambiguous_ref"
+                    if stripped in files:
+                        path = stripped
+                found = _in_source(f, sandbox, sample_id, path, _lines(m))
+        return None if found else "quote_not_found"
     except SandboxError:
-        return False
+        return "sandbox_refusal"
+    except ValueError:  # integer conversion of excessively long line or index
+        return "invalid_ref"
 
 
-def _in_trace(f: Finding, sandbox: Sandbox, sample_prefixes: tuple[str, ...]) -> bool:
-    m = _LINE_REF.fullmatch(f.ref)
-    if not m or not m[1].startswith(sample_prefixes):
-        return False
+def _in_trace(f: Finding, sandbox: Sandbox, m: re.Match) -> bool:
     run_id = m[1]
     # ponytail: search returns at most MAX_SEARCH_RESULTS lines, so a quote prefix that
     # matches 50+ earlier lines drops a true finding; add a by-line trace read if seen.
@@ -91,37 +175,36 @@ def _escaped_prefix(quote: str) -> str:
     return pattern
 
 
-def _in_source(f: Finding, sandbox: Sandbox, sample_ids: set[str]) -> bool:
-    m = _LINE_REF.fullmatch(f.ref)
-    if not m:
-        return False
-    path, line, lines = m[1], int(m[2]), _lines(m)
+def _in_source(
+    f: Finding, sandbox: Sandbox, sample_id: str, path: str, lines: range
+) -> bool:
+    line = lines[0]
     whole = f.quote.rstrip("\n")  # a copied line often keeps its newline
     quote_lines = whole.split("\n")
-    if not lines:
-        return False
     if len(quote_lines) == 1:
-        for sample_id in sample_ids:
-            listed = sandbox.read_file(sample_id, path, lines[0], lines[-1]).split("\n")
-            for n, got in zip(lines, listed, strict=False):
-                if whole in _uncut(got.removeprefix(f"{n}: "))[0]:
-                    return True
+        listed = sandbox.read_file(sample_id, path, lines[0], lines[-1]).split("\n")
+        for n, got in zip(lines, listed, strict=False):
+            if (
+                got.startswith(f"{n}: ")
+                and whole in _uncut(got.removeprefix(f"{n}: "))[0]
+            ):
+                return True
         return False
     # A multi-line quote starts at `line`; indentation is not compared.
     end = line + len(quote_lines) - 1
     quote = "\n".join(q.strip() for q in quote_lines)
-    for sample_id in sample_ids:
-        listed = sandbox.read_file(sample_id, path, line, end).split("\n")
-        shown = []
-        for n, got in zip(range(line, end + 1), listed, strict=False):
-            text, cut = _uncut(got.removeprefix(f"{n}: "))
-            shown.append(text.strip())
-            if cut:  # the rest of this line is unknown: a quote can't run past it
-                break
-        text = "\n".join(shown)
-        if quote_lines[0].strip() and _starts_on_first_line(quote, text):
-            return True
-    return False
+    listed = sandbox.read_file(sample_id, path, line, end).split("\n")
+    shown = []
+    for n, got in zip(range(line, end + 1), listed, strict=False):
+        if not got.startswith(f"{n}: "):
+            break
+        text, cut = _uncut(got.removeprefix(f"{n}: "))
+        shown.append(text.strip())
+        if cut:
+            break
+    return bool(quote_lines[0].strip()) and _starts_on_first_line(
+        quote, "\n".join(shown)
+    )
 
 
 _CUT_MARK = re.compile(r" \[cut: line has [0-9]+ chars\]$")

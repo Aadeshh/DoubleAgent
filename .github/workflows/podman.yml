@@ -1,9 +1,10 @@
 # Builds the sandbox images and runs the `podman` tests on the runner's rootless podman.
-# Only when something they cover changes: it takes ~6 minutes, and it isn't a required
-# check, so skipping it never blocks a PR.
+# Path-filtered for development. Pages always calls this workflow before deployment.
 name: podman
 
 on:
+  workflow_call:
+  workflow_dispatch:
   pull_request:
     paths: &covered
       - "src/doubleagent/sandbox/**"
@@ -16,6 +17,7 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - ".github/workflows/podman.yml"
+      - ".github/workflows/pages.yml"
   push:
     branches: [main]
     paths: *covered
@@ -24,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: podman-${{ github.ref }}
+  group: podman-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -45,4 +47,6 @@ jobs:
       # Fails the job if podman is missing (the tests would only skip).
       - run: podman info --format 'rootless={{.Host.Security.Rootless}} {{.Host.CgroupControllers}}'
       - run: uv run python -c "from doubleagent.sandbox.podman import build_images; build_images()"
-      - run: uv run pytest -q -rs -m "podman and not live" tests
+      - run: uv run pytest -q -rs -m "podman and not live" tests --junitxml="$RUNNER_TEMP/isolation.xml"
+      - name: Require all isolation probes to pass
+        run: uv run python tests/sandbox/isolation_gate.py "$RUNNER_TEMP/isolation.xml"

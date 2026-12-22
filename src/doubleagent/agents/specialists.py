@@ -71,8 +71,7 @@ ANALYSTS = ("trace", "code")
 # followup, trace, evidence, investigator in each follow-up round (followup, evidence,
 # investigator when the run failed).
 NODES_PER_ROUND = 4
-# Eval checks findings against the first report only, so a follow-up run's evidence
-# must name its run.
+# Unqualified report references refer to the first report only.
 FOLLOWUP_TRACE_NOTE = (
     "This is a follow-up run: cite its evidence by trace line ('<run_id>:<line>', "
     "found with search_trace), not by report field."
@@ -203,10 +202,8 @@ def build_specialists(
         found = [f for node in ran for f in analyst_findings(node.result)]
         for node in ran:
             node.result = None  # checked; a follow-up round adds only its new run
-        # The first report only, as eval checks it: a follow-up run's evidence must be
-        # cited by trace line, which validates via the sample's run-id prefix.
         checked, _ = await asyncio.to_thread(
-            validate_findings, found, sandbox, [report]
+            validate_findings, found, sandbox, reports, stage="analyst"
         )
         valid.extend(cut_quotes(without_sample_id(checked, sample.id)))
         valid.sort(key=lambda f: (f.ref_kind, f.ref, f.quote, f.claim))  # replay order

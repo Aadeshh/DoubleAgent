@@ -17,7 +17,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  isolation:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/podman.yml
   deploy:
+    needs: isolation
     runs-on: ubuntu-latest
     environment:
       name: github-pages
