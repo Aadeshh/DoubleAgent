@@ -28,8 +28,7 @@ timeouts, truncated observations, an empty trace or a missing verdict otherwise
 yield **Inconclusive**. **No malicious behavior observed** applies only to completed
 requested phases with no such gaps or alerts. Historical benchmark labels remain binary.
 
-See the [architecture](ARCHITECTURE.md), [threat model](THREAT_MODEL.md)
-and [implementation plan](PLAN.md).
+See the [architecture](ARCHITECTURE.md) and [threat model](THREAT_MODEL.md).
 
 ## Resuming evaluations
 
