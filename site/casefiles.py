@@ -471,6 +471,8 @@ def build_case(
     calls = {arm: read_calls(logs[arm]) for arm in attempts if arm in AI_ARMS}
     every_call = [c for arm_calls in calls.values() for c in arm_calls]
     report = report_from(every_call)
+    # Recorded agent prompts use an alias. Source verification needs the manifest ID.
+    report = {**report, "sample_id": sample.id}
     run_id = f"{sample.sha256[:12]}-{RunParams().key()}"
     if report["run_id"] != run_id:
         raise ValueError(

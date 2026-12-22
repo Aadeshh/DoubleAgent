@@ -50,6 +50,7 @@ from doubleagent.agents.prompts import (
     TRACE_ANALYST,
     Findings,
     InvestigatorChoice,
+    report_text,
     sample_metadata_text,
     source_prompt_extra,
     wrap_untrusted,
@@ -128,7 +129,7 @@ def build_specialists(
             agent,
             f"{sample_metadata_text(sample, latest, include_sample_id=True)}"
             f"{followup_note}\n"
-            f"Behavior report:\n{wrap_untrusted(latest.model_dump_json())}",
+            f"Behavior report:\n{report_text(latest)}",
         )
 
     code_prompt = sample_metadata_text(
@@ -316,7 +317,7 @@ async def _investigate(
     followups: bool,
 ) -> BaseModel | None:
     """The Investigator's last structured output, or None."""
-    with sandbox_client(sandbox) as client:
+    with sandbox_client(sandbox, bound_id=sample.id) as client:
         graph = build_specialists(
             sample, report, sandbox, runtime, client, model, followups=followups
         ).build()

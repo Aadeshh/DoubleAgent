@@ -109,6 +109,7 @@ def test_followup_trace_analyst_sees_new_report_in_fresh_conversation():
     )
     run(model, Runtime())
     first, second = model.calls[TRACE_ANALYST]
+    assert SAMPLE.id not in first + second
     assert FIRST.run_id in first and "stats.example" not in first
     assert LATER.run_id in second and "stats.example" in second
     assert FIRST.run_id not in second  # no earlier conversation carried over

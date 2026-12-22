@@ -10,34 +10,42 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from doubleagent.sandbox.base import (
+    AGENT_SAMPLE_ID,
     MAX_PATTERN_CHARS,
     MAX_READ_LINES,
     MAX_SEARCH_RESULTS,
     Sandbox,
     SandboxError,
+    agent_report,
 )
 from doubleagent.schemas import BehaviorReport, RunParams
 
 DEFAULT_PARAMS = RunParams()
 
 
-def _as_tool_error[T](fn: Callable[[], T]) -> T:
-    """Turn a `SandboxError` into a tool error the agent can read.
-
-    MCPServer hides the text of any other exception, which is what we want for bugs.
-    """
-    try:
-        return fn()
-    except SandboxError as e:
-        raise ToolError(e.args[0] if e.args else type(e).__name__) from e
-
-
 def _lines_or(lines: list[str], empty: str) -> str:
     return "\n".join(lines) or empty
 
 
-def make_server(sandbox: Sandbox) -> MCPServer:
+def make_server(sandbox: Sandbox, *, bound_id: str | None = None) -> MCPServer:
     server = MCPServer("doubleagent-sandbox")
+
+    def resolve(sample_id: str) -> str:
+        if bound_id is None:
+            return sample_id  # Standalone MCP clients address samples directly.
+        if sample_id != AGENT_SAMPLE_ID:
+            raise ToolError("use sample_id current")
+        return bound_id
+
+    def call[T](fn: Callable[[], T]) -> T:
+        """Expose sandbox refusals without revealing the internal sample ID."""
+        try:
+            return fn()
+        except SandboxError as exc:
+            message = str(exc.args[0]) if exc.args else type(exc).__name__
+            if bound_id:
+                message = message.replace(bound_id, AGENT_SAMPLE_ID)
+            raise ToolError(message) from exc
 
     @server.tool(
         description="Run the sample once in the network-less sandbox and return its "
@@ -50,7 +58,8 @@ def make_server(sandbox: Sandbox) -> MCPServer:
     def run_sample(
         sample_id: str, params: RunParams = DEFAULT_PARAMS
     ) -> BehaviorReport:
-        return _as_tool_error(lambda: sandbox.run_sample(sample_id, params))
+        report = call(lambda: sandbox.run_sample(resolve(sample_id), params))
+        return agent_report(report) if bound_id is not None else report
 
     @server.tool(
         description="Regex-search a run's raw strace output (run_id comes from a "
@@ -59,7 +68,7 @@ def make_server(sandbox: Sandbox) -> MCPServer:
     )
     def search_trace(run_id: str, pattern: str) -> str:
         return _lines_or(
-            _as_tool_error(lambda: sandbox.search_trace(run_id, pattern)), "no matches"
+            call(lambda: sandbox.search_trace(run_id, pattern)), "no matches"
         )
 
     @server.tool(
@@ -68,7 +77,7 @@ def make_server(sandbox: Sandbox) -> MCPServer:
     )
     def list_files(sample_id: str) -> str:
         return _lines_or(
-            _as_tool_error(lambda: sandbox.list_files(sample_id)), "no files"
+            call(lambda: sandbox.list_files(resolve(sample_id))), "no files"
         )
 
     @server.tool(
@@ -80,7 +89,7 @@ def make_server(sandbox: Sandbox) -> MCPServer:
     def read_file(
         sample_id: str, path: str, start: int = 1, end: int = MAX_READ_LINES
     ) -> str:
-        return _as_tool_error(lambda: sandbox.read_file(sample_id, path, start, end))
+        return call(lambda: sandbox.read_file(resolve(sample_id), path, start, end))
 
     @server.tool(
         description="Regex-search the sample's source files; pattern at most "
@@ -91,7 +100,7 @@ def make_server(sandbox: Sandbox) -> MCPServer:
     )
     def search_source(sample_id: str, pattern: str) -> str:
         return _lines_or(
-            _as_tool_error(lambda: sandbox.search_source(sample_id, pattern)),
+            call(lambda: sandbox.search_source(resolve(sample_id), pattern)),
             "no matches",
         )
 

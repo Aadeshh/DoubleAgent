@@ -4,9 +4,9 @@ from strands.models import Model
 
 from doubleagent.agents.prompts import (
     SINGLE,
+    report_text,
     sample_metadata_text,
     source_prompt_extra,
-    wrap_untrusted,
 )
 from doubleagent.agents.tools import (
     followup_run_tool,
@@ -33,10 +33,10 @@ async def run_single_agent(
     """
     prompt = (
         f"{sample_metadata_text(sample, report, include_sample_id=True)}\n"
-        f"Behavior report:\n{wrap_untrusted(report.model_dump_json())}"
+        f"Behavior report:\n{report_text(report)}"
         f"{source_prompt_extra(sample, sandbox)}"
     )
-    with sandbox_client(sandbox) as client:
+    with sandbox_client(sandbox, bound_id=sample.id) as client:
         agent = runtime.agent(
             "single_agent",
             SINGLE,

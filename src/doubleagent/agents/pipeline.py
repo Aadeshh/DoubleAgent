@@ -26,6 +26,7 @@ from doubleagent.agents.prompts import (
     LOG_READER,
     PIPELINE_INVESTIGATOR,
     Findings,
+    report_text,
     sample_metadata_text,
     wrap_untrusted,
 )
@@ -49,9 +50,9 @@ async def run_pipeline(
     """
     log_reader_prompt = (
         f"{sample_metadata_text(sample, report, include_sample_id=True)}\n"
-        f"Behavior report:\n{wrap_untrusted(report.model_dump_json())}"
+        f"Behavior report:\n{report_text(report)}"
     )
-    with sandbox_client(sandbox) as client:
+    with sandbox_client(sandbox, bound_id=sample.id) as client:
         log_reader = runtime.agent(
             "log_reader",
             LOG_READER,

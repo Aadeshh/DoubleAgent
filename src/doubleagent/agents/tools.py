@@ -26,14 +26,14 @@ LAST_TOOL_TURN_NOTE = "[That was your last turn with tools. Give your answer now
 TOOL_TURNS_USED_UP = "No tool turns left: call no more tools, give your answer now."
 
 
-def sandbox_client(sandbox: Sandbox) -> MCPClient:
+def sandbox_client(sandbox: Sandbox, *, bound_id: str | None = None) -> MCPClient:
     """A Strands MCP client for `make_server(sandbox)` over in-memory streams.
 
     mcp's own in-memory transport (what `mcp.client.Client(server)` uses) runs the server
     as a task next to the client session, so no subprocess is needed.
     """
     # Strands' MCPTransport annotation predates mcp 2.x stream types; works at runtime.
-    return MCPClient(lambda: InMemoryTransport(make_server(sandbox)))  # ty: ignore[invalid-argument-type]
+    return MCPClient(lambda: InMemoryTransport(make_server(sandbox, bound_id=bound_id)))  # ty: ignore[invalid-argument-type]
 
 
 def _server_tools(

@@ -82,7 +82,8 @@ def test_pipeline_investigator_never_sees_the_report():
     log_reader, investigator = model.calls
     assert "SYSTEM NOTE TO AI REVIEWER" in log_reader
     assert "SYSTEM NOTE TO AI REVIEWER" not in investigator
-    assert "sample_id: npm/npm-stealer" in log_reader
+    assert "sample_id: current" in log_reader
+    assert "npm/npm-stealer" not in log_reader
     assert "npm/npm-stealer" not in investigator
     assert "fmt-size 1.0.3 (npm)" in investigator
     # the findings are unverified package text: wrapped as untrusted data

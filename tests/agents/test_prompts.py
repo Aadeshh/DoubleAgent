@@ -83,7 +83,8 @@ def test_metadata_holds_sample_id_only_when_asked():
     plain = sample_metadata_text(SKILL, REPORT)
     assert plain == f"Package: meeting-notes 1.0.0 (skill)\nrun_id: {REPORT.run_id}"
     with_id = sample_metadata_text(SKILL, REPORT, include_sample_id=True)
-    assert "sample_id: skill/skill-notes" in with_id
+    assert "sample_id: current" in with_id
+    assert SKILL.id not in with_id
 
 
 def test_odd_package_name_and_version_are_wrapped():

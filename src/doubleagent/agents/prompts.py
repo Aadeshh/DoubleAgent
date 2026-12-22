@@ -12,7 +12,12 @@ import re
 
 from pydantic import BaseModel, model_validator
 
-from doubleagent.sandbox.base import Sandbox, SandboxError
+from doubleagent.sandbox.base import (
+    AGENT_SAMPLE_ID,
+    Sandbox,
+    SandboxError,
+    agent_report,
+)
 from doubleagent.schemas import (
     BehaviorReport,
     Finding,
@@ -85,14 +90,16 @@ def _registry_text(text: str) -> str:
 def sample_metadata_text(
     sample: Sample, report: BehaviorReport, *, include_sample_id: bool = False
 ) -> str:
-    """Package name, version, ecosystem and the run id. The sample id is only for
-    agents whose tools need it: it may name the label, so the Investigator never
-    gets it."""
-    sample_id = f"sample_id: {sample.id}\n" if include_sample_id else ""
+    """Only tool users need the alias. Dataset identifiers may reveal labels."""
+    sample_id = f"sample_id: {AGENT_SAMPLE_ID}\n" if include_sample_id else ""
     return (
         f"Package: {_registry_text(sample.name)} {_registry_text(sample.version)} "
         f"({sample.ecosystem})\n{sample_id}run_id: {report.run_id}"
     )
+
+
+def report_text(report: BehaviorReport) -> str:
+    return wrap_untrusted(agent_report(report).model_dump_json())
 
 
 def source_prompt_extra(sample: Sample, sandbox: Sandbox) -> str:

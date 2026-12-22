@@ -287,7 +287,8 @@ def _stealer() -> tuple:
     return report, sample
 
 
-def test_build_case_raises_when_rerun_disagrees(tmp_path):
+@pytest.mark.parametrize("aliased", [False, True])
+def test_build_case_rechecks_recorded_evidence(tmp_path, monkeypatch, aliased):
     from doubleagent.sandbox.fake import FakeSandbox
 
     report, sample = _stealer()
@@ -297,6 +298,9 @@ def test_build_case_raises_when_rerun_disagrees(tmp_path):
         "ref": "sensitive_reads[0]",
         "quote": "made up",
     }
+    if aliased:
+        report["sample_id"] = "current"
+        finding.update(ref_kind="source", ref="index.js:1", quote="'use strict';")
     verdict = {
         "label": "Malicious",
         "confidence": 0.9,
@@ -317,6 +321,14 @@ def test_build_case_raises_when_rerun_disagrees(tmp_path):
         "verdict": verdict, "rules_fired": [], "requests": 1, "cost_usd": 0.01,
         "seconds": 3.0, "findings_total": 1, "findings_valid": 1, "followup_runs": 0,
     }  # fmt: skip
+    if aliased:
+        monkeypatch.setattr(casefiles, "sandbox_stage", lambda _: {})
+        monkeypatch.setattr(casefiles, "package_stage", lambda _: {})
+        case = casefiles.build_case(
+            sample, {"single_agent": attempt}, {"single_agent": log}, FakeSandbox(FAKE)
+        )
+        assert case["arms"]["single_agent"]["stages"]["evidence"]["kept"] == [True]
+        return
     with pytest.raises(ValueError, match="npm/npm-stealer/single_agent: rerun kept 0"):
         casefiles.build_case(
             sample, {"single_agent": attempt}, {"single_agent": log}, FakeSandbox(FAKE)

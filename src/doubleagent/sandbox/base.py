@@ -9,6 +9,13 @@ from typing import Protocol
 from doubleagent.sandbox.canaries import CANARY_ENV
 from doubleagent.schemas import BehaviorReport, RunParams
 
+AGENT_SAMPLE_ID = "current"
+
+
+def agent_report(report: BehaviorReport) -> BehaviorReport:
+    """Hide the dataset identifier without changing cached reports or evidence."""
+    return report.model_copy(update={"sample_id": AGENT_SAMPLE_ID})
+
 
 def applicable_phases(ecosystem: str, params: RunParams) -> tuple[str, ...]:
     """Only phases the driver supports for this ecosystem count toward coverage."""

@@ -93,7 +93,8 @@ def test_specialists_joins_both_analysts():
     assert "npm/npm-stealer" not in investigator  # sample ids may name the label
     [trace] = model.calls[TRACE_ANALYST]
     assert default_run_id("npm/npm-stealer") in trace
-    assert "sample_id: npm/npm-stealer" in trace
+    assert "sample_id: current" in trace
+    assert "npm/npm-stealer" not in trace + model.calls[CODE_ANALYST][0]
 
 
 def test_invalid_findings_never_reach_investigator():

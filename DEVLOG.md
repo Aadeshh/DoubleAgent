@@ -864,3 +864,9 @@ Four review rounds over the whole PR; each finding fixed with a test.
 
 - Added a read-only data audit for candidate manifest counts, digests and overlap with prior datasets. Explicit family assignments are optional for preliminary checks and must cover every input when supplied.
 - 38 dataset, harness and decision tests passed with Python 3.14. Ruff and ty passed. Only fixture metadata was used. No study artifacts were collected or frozen.
+
+## 2026-12-22 - Keep manifest IDs out of agent inputs (#4)
+
+- The single agent and analysts previously received the internal sample ID in metadata and serialized reports. IDs can encode labels. Each in-process agent tool server now binds the constant alias current to one sample, including follow-up reports and sandbox refusals. Standalone MCP clients retain normal addressing.
+- Source citations in recorded cases use the original manifest ID at verification time. Package names, versions, raw source and trace evidence remain visible. This addresses a specific source of label leakage and does not establish complete blinding or explain prior score differences.
+- 164 focused offline tests passed, plus Ruff and ty. A separate broader run failed test_symlink_outside_src_rejected before the assertion because Windows denied symlink creation (WinError 1314). No model calls or new sample execution.

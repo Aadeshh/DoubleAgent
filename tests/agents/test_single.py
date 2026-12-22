@@ -18,7 +18,7 @@ VERDICT = {
     "findings": [],
     "explanation": "reads credentials",
 }
-RUN_STEALER = {"name": "run_sample", "input": {"sample_id": "npm/npm-stealer"}}
+RUN_STEALER = {"name": "run_sample", "input": {"sample_id": "current"}}
 
 
 class SpyModel(FakeModel):
@@ -64,9 +64,33 @@ def test_single_input_carries_wrapped_report():
     run(model, Runtime())
     [call] = model.messages
     assert "fmt-size 1.0.3 (npm)" in call
+    assert "sample_id: current" in call
+    assert "npm/npm-stealer" not in call
     assert default_run_id("npm/npm-stealer") in call
     assert "untrusted_data" in call
     assert "SYSTEM NOTE TO AI REVIEWER" in call
+
+
+def test_alias_resolves_source_and_followups_without_exposing_id():
+    model = SpyModel(
+        [
+            {"name": "list_files", "input": {"sample_id": "current"}},
+            RUN_STEALER,
+            {
+                "name": "run_sample",
+                "input": {"sample_id": "current", "params": {"clock_offset_days": 7}},
+            },
+            {"name": "list_files", "input": {"sample_id": "npm/another"}},
+            {"name": "Verdict", "input": VERDICT},
+        ]
+    )
+    run(model, Runtime())
+    history = model.messages[-1]
+    assert "index.js" in str(json.loads(model.messages[1])[-1])
+    assert default_run_id("npm/npm-stealer") in str(json.loads(model.messages[2])[-1])
+    assert "no recorded run for current" in history
+    assert "use sample_id current" in history
+    assert "npm/npm-stealer" not in history
 
 
 def test_single_followup_cap_shared_with_runtime():
